@@ -167,7 +167,7 @@ type Repository interface {
 	HasEngineerVisibleApplicationInWindow(ctx context.Context, engineerID, contractorID int64, from, to time.Time) (bool, error)
 	HasEngineerTimeOverlap(ctx context.Context, engineerID int64, from, to time.Time, excludeAppID *int64) (bool, error)
 	ListApplications(ctx context.Context, f ApplicationFilter) ([]Application, error)
-	ListCalendarEvents(ctx context.Context, from, to time.Time, engineerID *int64, subdivisionID *int64) ([]CalendarEvent, error)
+	ListCalendarEvents(ctx context.Context, from, to time.Time, engineerID *int64, subdivisionIDs []int64) ([]CalendarEvent, error)
 	GetApplication(ctx context.Context, id int64) (*Application, error)
 	CreateApplication(ctx context.Context, app *Application) error
 	UpdateApplication(ctx context.Context, app *Application) error

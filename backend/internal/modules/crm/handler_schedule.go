@@ -22,6 +22,7 @@ func (h *Handler) mountSchedule(cr chi.Router) {
 	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.plan.view_own")).Get("/daily-plans", h.listDailyPlans)
 	cr.With(platform.RequirePermission("crm.plan.manage")).Post("/daily-plans", h.saveDailyPlan)
 	cr.With(platform.RequirePermission("crm.plan.manage")).Delete("/daily-plans/{id}", h.deleteDailyPlan)
+	cr.With(platform.RequirePermission("crm.plan.manage")).Put("/daily-plans/rates", h.saveEngineerPlanRate)
 	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.plan.view_own")).Get("/reports/plan-fact", h.planFactReport)
 }
 
@@ -54,7 +55,7 @@ func (h *Handler) calendarLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.svc.CalendarLoad(r.Context(), ac, day,
 		parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		parseOptionalInt64(r.URL.Query().Get("subdivision_id")))
+		parseInt64List(r, "subdivision_ids", "subdivision_id"))
 	if err != nil {
 		platform.WriteError(w, h.logger, err)
 		return
@@ -217,6 +218,23 @@ func (h *Handler) deleteDailyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.DeleteDailyPlan(r.Context(), ac, id); err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) saveEngineerPlanRate(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	var in struct {
+		UserID int64   `json:"user_id"`
+		Rate   float64 `json:"rate"`
+	}
+	if err := platform.DecodeJSON(r, &in); err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	if err := h.svc.SaveEngineerPlanRate(r.Context(), ac, in.UserID, in.Rate); err != nil {
 		platform.WriteError(w, h.logger, err)
 		return
 	}

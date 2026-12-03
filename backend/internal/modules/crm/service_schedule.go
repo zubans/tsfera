@@ -16,6 +16,10 @@ import (
 // CalendarLoadSettingsKey — ключ глобальной настройки расписания инженеров.
 const CalendarLoadSettingsKey = "calendar_load"
 
+// PlanRatesSettingsKey — отдельный ключ ставок (коэффициентов) плана инженеров,
+// чтобы сохранение настроек сетки расписания не перезатирало ставки плана.
+const PlanRatesSettingsKey = "plan_rates"
+
 // CalendarLoadSettings — параметры расчёта загрузки. Хранятся в глобальных настройках CRM.
 type CalendarLoadSettings struct {
 	DefaultWorkFrom string  `json:"default_work_from"` // окно по умолчанию для инженеров без табеля
@@ -71,6 +75,24 @@ func (s *Service) calendarLoadSettings(ctx context.Context) CalendarLoadSettings
 		cfg.ServiceUserIDs = stored.ServiceUserIDs
 	}
 	return cfg
+}
+
+func (s *Service) engineerPlanRates(ctx context.Context) map[int64]float64 {
+	out := map[int64]float64{}
+	setting, err := s.repo.GetAppSetting(ctx, PlanRatesSettingsKey)
+	if err != nil || setting == nil || len(setting.Data) == 0 {
+		return out
+	}
+	var stored map[int64]float64
+	if err := json.Unmarshal(setting.Data, &stored); err != nil {
+		return out
+	}
+	for uid, rate := range stored {
+		if uid > 0 && rate > 0 && rate <= 2 {
+			out[uid] = rate
+		}
+	}
+	return out
 }
 
 // parseClock разбирает время суток «ЧЧ:ММ»; «24:00» допустимо как конец суток.
@@ -305,9 +327,9 @@ type CalendarLoadResult struct {
 	} `json:"totals"`
 }
 
-func (s *Service) scopeCalendar(auth *platform.AuthContext, engineerID, subdivisionID *int64) (*int64, *int64, error) {
+func (s *Service) scopeCalendar(auth *platform.AuthContext, engineerID *int64, subdivisionIDs []int64) (*int64, []int64, error) {
 	if auth == nil {
-		return engineerID, subdivisionID, nil
+		return engineerID, subdivisionIDs, nil
 	}
 	if !auth.HasPermission("crm.calendar.select_user") {
 		uid := auth.UserID
@@ -317,17 +339,16 @@ func (s *Service) scopeCalendar(auth *platform.AuthContext, engineerID, subdivis
 		if auth.SubdivisionID == nil {
 			return nil, nil, platform.NewForbidden("Не назначено подразделение календаря")
 		}
-		subID := *auth.SubdivisionID
-		subdivisionID = &subID
+		subdivisionIDs = []int64{*auth.SubdivisionID}
 	}
-	return engineerID, subdivisionID, nil
+	return engineerID, subdivisionIDs, nil
 }
 
-// CalendarLoad считает загрузку и свободные окна инженеров подразделения на день.
-// В колонки попадают инженеры подразделения и те, кто в этот день работает в нём по табелю;
+// CalendarLoad считает загрузку и свободные окна инженеров подразделения(й) на день.
+// В колонки попадают инженеры выбранных подразделений и те, кто в этот день работает в них по табелю;
 // инженер, у которого все смены дня в другом городе, показывается там.
-func (s *Service) CalendarLoad(ctx context.Context, auth *platform.AuthContext, day time.Time, engineerID, subdivisionID *int64) (*CalendarLoadResult, error) {
-	engineerID, subdivisionID, err := s.scopeCalendar(auth, engineerID, subdivisionID)
+func (s *Service) CalendarLoad(ctx context.Context, auth *platform.AuthContext, day time.Time, engineerID *int64, subdivisionIDs []int64) (*CalendarLoadResult, error) {
+	engineerID, subdivisionIDs, err := s.scopeCalendar(auth, engineerID, subdivisionIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +390,7 @@ func (s *Service) CalendarLoad(ctx context.Context, auth *platform.AuthContext, 
 		if engineerID != nil && w.ID != *engineerID {
 			continue
 		}
-		if subdivisionID != nil && !worksInSubdivision(w, entriesByUser[w.ID], *subdivisionID) {
+		if len(subdivisionIDs) > 0 && !worksInSubdivisions(w, entriesByUser[w.ID], subdivisionIDs) {
 			continue
 		}
 		ids = append(ids, w.ID)
@@ -448,9 +469,12 @@ func (s *Service) CalendarLoad(ctx context.Context, auth *platform.AuthContext, 
 	return out, nil
 }
 
-// worksInSubdivision решает, показывать ли инженера в расписании подразделения на день.
-func worksInSubdivision(w UserBrief, entries []TimesheetEntry, subdivisionID int64) bool {
-	home := w.SubdivisionID != nil && *w.SubdivisionID == subdivisionID
+// worksInSubdivisions решает, показывать ли инженера в расписании выбранных подразделений на день.
+func worksInSubdivisions(w UserBrief, entries []TimesheetEntry, subdivisionIDs []int64) bool {
+	if len(subdivisionIDs) == 0 {
+		return true
+	}
+	home := w.SubdivisionID != nil && slices.Contains(subdivisionIDs, *w.SubdivisionID)
 	hasShift, shiftHere := false, false
 	for _, e := range entries {
 		if !e.Kind.IsShift() {
@@ -461,7 +485,7 @@ func worksInSubdivision(w UserBrief, entries []TimesheetEntry, subdivisionID int
 		if e.SubdivisionID != nil {
 			sub = e.SubdivisionID
 		}
-		if sub != nil && *sub == subdivisionID {
+		if sub != nil && slices.Contains(subdivisionIDs, *sub) {
 			shiftHere = true
 		}
 	}
@@ -670,12 +694,40 @@ func (s *Service) DeleteDailyPlan(ctx context.Context, auth *platform.AuthContex
 	return nil
 }
 
+// SaveEngineerPlanRate задаёт ставку (коэффициент) финансового плана инженера (например, 1 или 0.5).
+func (s *Service) SaveEngineerPlanRate(ctx context.Context, auth *platform.AuthContext, userID int64, rate float64) error {
+	if userID <= 0 || rate <= 0 || rate > 2 {
+		return platform.NewValidation("Укажите сотрудника и коэффициент ставки от 0.1 до 2", nil)
+	}
+	rates := s.engineerPlanRates(ctx)
+	rounded := math.Round(rate*100) / 100
+	if math.Abs(rounded-1) < 1e-6 {
+		delete(rates, userID)
+	} else {
+		rates[userID] = rounded
+	}
+	raw, err := json.Marshal(rates)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.SaveAppSetting(ctx, &AppSetting{
+		Key:  PlanRatesSettingsKey,
+		Name: "Ставки плана инженеров",
+		Data: raw,
+	}); err != nil {
+		return err
+	}
+	s.logChange(ctx, auth, "plan_rate", userID, "update", map[string]any{"rate": rounded})
+	return nil
+}
+
 // PlanFactRow — план и факт инженера за период.
 type PlanFactRow struct {
 	UserID        int64    `json:"user_id"`
 	FullName      string   `json:"full_name"`
 	SubdivisionID *int64   `json:"subdivision_id,omitempty"`
 	PlanDays      int      `json:"plan_days"`
+	PlanRate      float64  `json:"plan_rate"`
 	PlanAmount    float64  `json:"plan_amount"`
 	FactAmount    float64  `json:"fact_amount"`
 	Percent       *float64 `json:"percent"`
@@ -712,6 +764,7 @@ func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from
 	}
 	ownOnly := auth != nil && !auth.HasPermission("crm.plan.view") && !auth.HasPermission("crm.plan.manage")
 	cfg := s.calendarLoadSettings(ctx)
+	planRates := s.engineerPlanRates(ctx)
 	workers, err := s.users.ListActiveWorkers(ctx, true, false, nil)
 	if err != nil {
 		return nil, err
@@ -736,7 +789,11 @@ func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from
 			continue
 		}
 		days := CountPlanDays(entriesByUser[w.ID], from, to, loc)
-		row := PlanFactRow{UserID: w.ID, FullName: w.FullName, SubdivisionID: w.SubdivisionID, NoTimesheet: len(entriesByUser[w.ID]) == 0}
+		rate := 1.0
+		if r, ok := planRates[w.ID]; ok && r > 0 {
+			rate = r
+		}
+		row := PlanFactRow{UserID: w.ID, FullName: w.FullName, SubdivisionID: w.SubdivisionID, PlanRate: rate, NoTimesheet: len(entriesByUser[w.ID]) == 0}
 		inScope := subdivisionID == nil || (w.SubdivisionID != nil && *w.SubdivisionID == *subdivisionID)
 		for _, d := range days {
 			sub := w.SubdivisionID
@@ -751,7 +808,7 @@ func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from
 			}
 			inScope = true
 			row.PlanDays++
-			row.PlanAmount += PlanAmountOn(plans, *sub, time.Date(d.Date.Year(), d.Date.Month(), d.Date.Day(), 0, 0, 0, 0, time.UTC))
+			row.PlanAmount += PlanAmountOn(plans, *sub, time.Date(d.Date.Year(), d.Date.Month(), d.Date.Day(), 0, 0, 0, 0, time.UTC)) * rate
 		}
 		if !inScope {
 			continue

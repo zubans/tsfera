@@ -727,7 +727,7 @@ func (h *Handler) listCalendarEvents(w http.ResponseWriter, r *http.Request) {
 		from,
 		to,
 		parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		parseOptionalInt64(r.URL.Query().Get("subdivision_id")),
+		parseInt64List(r, "subdivision_ids", "subdivision_id"),
 	)
 	if err != nil {
 		platform.WriteError(w, h.logger, err)

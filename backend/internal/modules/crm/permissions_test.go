@@ -135,11 +135,12 @@ func TestReportSubdivisionCannotBeOverriddenByUserScope(t *testing.T) {
 
 type calendarScopeRepository struct {
 	*memRepo
-	engineer, subdivision *int64
+	engineer     *int64
+	subdivisions []int64
 }
 
-func (r *calendarScopeRepository) ListCalendarEvents(_ context.Context, _, _ time.Time, engineer, subdivision *int64) ([]CalendarEvent, error) {
-	r.engineer, r.subdivision = engineer, subdivision
+func (r *calendarScopeRepository) ListCalendarEvents(_ context.Context, _, _ time.Time, engineer *int64, subdivisions []int64) ([]CalendarEvent, error) {
+	r.engineer, r.subdivisions = engineer, subdivisions
 	return []CalendarEvent{}, nil
 }
 func TestCalendarPermissionsDoNotInheritContractorScope(t *testing.T) {
@@ -147,18 +148,18 @@ func TestCalendarPermissionsDoNotInheritContractorScope(t *testing.T) {
 	svc := NewService(repo, nil, nil, nil, Config{}, nil)
 	sub, other := int64(3), int64(99)
 	auth := &platform.AuthContext{UserID: 7, SubdivisionID: &sub, Permissions: map[string]bool{"crm.contractor.view_all": true, "admin.user.without_subdivision": true}}
-	if _, err := svc.ListCalendarEvents(context.Background(), auth, time.Now(), time.Now(), &other, &other); err != nil {
+	if _, err := svc.ListCalendarEvents(context.Background(), auth, time.Now(), time.Now(), &other, []int64{other}); err != nil {
 		t.Fatal(err)
 	}
-	if *repo.engineer != 7 || *repo.subdivision != 3 {
+	if *repo.engineer != 7 || len(repo.subdivisions) != 1 || repo.subdivisions[0] != 3 {
 		t.Fatal("calendar scope widened by unrelated permissions")
 	}
 	auth.Permissions["crm.calendar.select_user"] = true
 	auth.Permissions["crm.calendar.select_subdivision"] = true
-	if _, err := svc.ListCalendarEvents(context.Background(), auth, time.Now(), time.Now(), &other, &other); err != nil {
+	if _, err := svc.ListCalendarEvents(context.Background(), auth, time.Now(), time.Now(), &other, []int64{other}); err != nil {
 		t.Fatal(err)
 	}
-	if *repo.engineer != 99 || *repo.subdivision != 99 {
+	if *repo.engineer != 99 || len(repo.subdivisions) != 1 || repo.subdivisions[0] != 99 {
 		t.Fatal("explicit calendar permissions ignored")
 	}
 }

@@ -1214,7 +1214,7 @@ func (r *PgRepository) ListApplications(ctx context.Context, f ApplicationFilter
 	return out, rows.Err()
 }
 
-func (r *PgRepository) ListCalendarEvents(ctx context.Context, from, to time.Time, engineerID *int64, subdivisionID *int64) ([]CalendarEvent, error) {
+func (r *PgRepository) ListCalendarEvents(ctx context.Context, from, to time.Time, engineerID *int64, subdivisionIDs []int64) ([]CalendarEvent, error) {
 	where := []string{
 		"a.deleted = FALSE",
 		// Проваленные и отменённые заявки не занимают время в расписании.
@@ -1229,9 +1229,13 @@ func (r *PgRepository) ListCalendarEvents(ctx context.Context, from, to time.Tim
 		args = append(args, *engineerID)
 		idx++
 	}
-	if subdivisionID != nil {
+	if len(subdivisionIDs) == 1 {
 		where = append(where, fmt.Sprintf("a.subdivision_id = $%d", idx))
-		args = append(args, *subdivisionID)
+		args = append(args, subdivisionIDs[0])
+		idx++
+	} else if len(subdivisionIDs) > 1 {
+		where = append(where, fmt.Sprintf("a.subdivision_id = ANY($%d::bigint[])", idx))
+		args = append(args, subdivisionIDs)
 		idx++
 	}
 	sql := fmt.Sprintf(`

@@ -908,6 +908,7 @@ export interface PlanFactRow {
   full_name: string
   subdivision_id?: number | null
   plan_days: number
+  plan_rate: number
   plan_amount: number
   fact_amount: number
   percent: number | null

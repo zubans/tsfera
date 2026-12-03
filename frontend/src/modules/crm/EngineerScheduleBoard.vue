@@ -160,11 +160,19 @@ function onColumnClick(col: EngineerDayLoad, e: MouseEvent) {
   emit('create', { engineerId: col.user_id, start: dateAt(start), end: dateAt(start + 60) })
 }
 
-function onFreeClick(col: EngineerDayLoad, slot: TimeInterval) {
+function onFreeClick(col: EngineerDayLoad, slot: TimeInterval, e: MouseEvent) {
   if (!props.canCreate) return
-  const from = new Date(slot.from)
-  const to = new Date(slot.to)
-  const end = new Date(Math.min(to.getTime(), from.getTime() + 60 * 60000))
+  const slotFrom = new Date(slot.from)
+  const slotTo = new Date(slot.to)
+  const el = e.currentTarget as HTMLElement
+  const rect = el.getBoundingClientRect()
+  const slotStartMin = Math.max(minutesOf(slotFrom), gridFrom.value)
+  const offsetPx = rect.height > 0 ? Math.max(0, e.clientY - rect.top) : 0
+  const clickedMin = Math.floor((slotStartMin + (offsetPx / HOUR_PX) * 60) / SNAP_MIN) * SNAP_MIN
+  const maxStartMs = Math.max(slotFrom.getTime(), slotTo.getTime() - SNAP_MIN * 60000)
+  const fromMs = Math.max(slotFrom.getTime(), Math.min(dateAt(clickedMin).getTime(), maxStartMs))
+  const from = new Date(fromMs)
+  const end = new Date(Math.min(slotTo.getTime(), from.getTime() + 60 * 60000))
   emit('create', { engineerId: col.user_id, start: from, end })
 }
 
@@ -278,7 +286,7 @@ function eventStatus(ev: CalendarEvent): string {
               :class="{ short: slot.short }"
               :style="intervalStyle(slot)!"
               :title="`Свободно ${hhmm(slot.from)}–${hhmm(slot.to)}`"
-              @click.stop="onFreeClick(col, slot)"
+              @click.stop="onFreeClick(col, slot, $event)"
             >
               <span v-if="!slot.short">+ {{ hhmm(slot.from) }}–{{ hhmm(slot.to) }}</span>
             </div>

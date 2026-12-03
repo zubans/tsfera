@@ -898,21 +898,12 @@ func (s *Service) ListApplications(ctx context.Context, auth *platform.AuthConte
 	return items, nil
 }
 
-func (s *Service) ListCalendarEvents(ctx context.Context, auth *platform.AuthContext, from, to time.Time, engineerID *int64, subdivisionID *int64) ([]CalendarEvent, error) {
-	if auth != nil {
-		if !auth.HasPermission("crm.calendar.select_user") {
-			uid := auth.UserID
-			engineerID = &uid
-		}
-		if !auth.HasPermission("crm.calendar.select_subdivision") {
-			if auth.SubdivisionID == nil {
-				return nil, platform.NewForbidden("Не назначено подразделение календаря")
-			}
-			subID := *auth.SubdivisionID
-			subdivisionID = &subID
-		}
+func (s *Service) ListCalendarEvents(ctx context.Context, auth *platform.AuthContext, from, to time.Time, engineerID *int64, subdivisionIDs []int64) ([]CalendarEvent, error) {
+	engineerID, subdivisionIDs, err := s.scopeCalendar(auth, engineerID, subdivisionIDs)
+	if err != nil {
+		return nil, err
 	}
-	events, err := s.repo.ListCalendarEvents(ctx, from, to, engineerID, subdivisionID)
+	events, err := s.repo.ListCalendarEvents(ctx, from, to, engineerID, subdivisionIDs)
 	if err != nil {
 		return nil, err
 	}
