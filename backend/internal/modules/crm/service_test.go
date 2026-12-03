@@ -707,7 +707,7 @@ func (m *memRepo) ListApplications(_ context.Context, f ApplicationFilter) ([]Ap
 	}
 	return out, nil
 }
-func (m *memRepo) ListCalendarEvents(_ context.Context, from, to time.Time, engineerID *int64, subdivisionID *int64) ([]CalendarEvent, error) {
+func (m *memRepo) ListCalendarEvents(_ context.Context, from, to time.Time, engineerID *int64, subdivisionIDs []int64) ([]CalendarEvent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []CalendarEvent
@@ -718,7 +718,7 @@ func (m *memRepo) ListCalendarEvents(_ context.Context, from, to time.Time, engi
 		if engineerID != nil && !appHasEngineer(a, *engineerID) {
 			continue
 		}
-		if subdivisionID != nil && (a.SubdivisionID == nil || *a.SubdivisionID != *subdivisionID) {
+		if len(subdivisionIDs) > 0 && (a.SubdivisionID == nil || !slices.Contains(subdivisionIDs, *a.SubdivisionID)) {
 			continue
 		}
 		out = append(out, CalendarEvent{
@@ -1737,7 +1737,7 @@ func TestCheckSimilarContractorsAndSubdivisionScoping(t *testing.T) {
 	if _, err := svc.GetContractor(ctx, sub1Mgr, c2.ID); err == nil {
 		t.Fatal("expected forbidden on cross-subdivision contractor")
 	}
-	events, err := svc.ListCalendarEvents(ctx, sub1Mgr, now.Add(-time.Hour), now.Add(2*time.Hour), nil, &sub2)
+	events, err := svc.ListCalendarEvents(ctx, sub1Mgr, now.Add(-time.Hour), now.Add(2*time.Hour), nil, []int64{sub2})
 	if err != nil || len(events) != 1 || events[0].ContractorID != c1.ID {
 		t.Fatalf("expected calendar restricted to sub1, got %+v (err=%v)", events, err)
 	}
@@ -1759,6 +1759,14 @@ func TestCheckSimilarContractorsAndSubdivisionScoping(t *testing.T) {
 	globalEvents, _ := svc.ListCalendarEvents(ctx, globalMgr, now.Add(-time.Hour), now.Add(2*time.Hour), nil, nil)
 	if globalTotal != 2 || len(globalEvents) != 2 {
 		t.Fatalf("expected global view 2/2, got contractors=%d events=%d", globalTotal, len(globalEvents))
+	}
+	multiEvents, _ := svc.ListCalendarEvents(ctx, globalMgr, now.Add(-time.Hour), now.Add(2*time.Hour), nil, []int64{sub1, sub2})
+	if len(multiEvents) != 2 {
+		t.Fatalf("expected multi-subdivision filter to return 2 events, got %d", len(multiEvents))
+	}
+	sub2Events, _ := svc.ListCalendarEvents(ctx, globalMgr, now.Add(-time.Hour), now.Add(2*time.Hour), nil, []int64{sub2})
+	if len(sub2Events) != 1 || sub2Events[0].ContractorID != c2.ID {
+		t.Fatalf("expected sub2 filter to return only c2, got %+v", sub2Events)
 	}
 }
 

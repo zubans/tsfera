@@ -318,7 +318,7 @@ func TestCalendarLoadService(t *testing.T) {
 	repo.apps[100] = &Application{ID: 100, EngineerID: 12, ExecutorIDs: []int64{10}, PlanDatetimeFrom: at(21, 9, 0), PlanDatetimeTo: at(21, 12, 0), Status: StatusActive, PlannedSum: 5000}
 	repo.apps[101] = &Application{ID: 101, EngineerID: 10, PlanDatetimeFrom: at(21, 13, 0), PlanDatetimeTo: at(21, 14, 0), Status: StatusFailed}
 
-	res, err := svc.CalendarLoad(ctx, mgr, at(21, 0, 0), nil, &sub1)
+	res, err := svc.CalendarLoad(ctx, mgr, at(21, 0, 0), nil, []int64{sub1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,8 +390,26 @@ func TestPlanFactService(t *testing.T) {
 			t.Fatal("служебная учётка не должна попадать в план/факт")
 		}
 	}
-	if petrov == nil || petrov.PlanDays != 4 || petrov.PlanAmount != 40000 || petrov.FactAmount != 20000 || petrov.Percent == nil || *petrov.Percent != 50 {
+	if petrov == nil || petrov.PlanDays != 4 || petrov.PlanRate != 1 || petrov.PlanAmount != 40000 || petrov.FactAmount != 20000 || petrov.Percent == nil || *petrov.Percent != 50 {
 		t.Fatalf("petrov: %+v", petrov)
+	}
+
+	// Ставка 0.5: количество рабочих дней остаётся 4, но финансовый план делится пополам.
+	if err := svc.SaveEngineerPlanRate(ctx, mgr, 10, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	repHalf, err := svc.PlanFact(ctx, mgr, from, to, &sub1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	petrov = nil
+	for i := range repHalf.Rows {
+		if repHalf.Rows[i].UserID == 10 {
+			petrov = &repHalf.Rows[i]
+		}
+	}
+	if petrov == nil || petrov.PlanDays != 4 || petrov.PlanRate != 0.5 || petrov.PlanAmount != 20000 || petrov.Percent == nil || *petrov.Percent != 100 {
+		t.Fatalf("petrov 0.5 rate: %+v", petrov)
 	}
 
 	engineer := &platform.AuthContext{UserID: 11, Permissions: map[string]bool{"crm.plan.view_own": true}}

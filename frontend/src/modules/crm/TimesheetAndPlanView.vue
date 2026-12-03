@@ -317,6 +317,25 @@ async function savePlan() {
   }
 }
 
+const planRateOptions = [
+  { label: '1 ставка', value: 1 },
+  { label: '0,5 ставки', value: 0.5 },
+  { label: '0,75 ставки', value: 0.75 },
+  { label: '0,25 ставки', value: 0.25 }
+]
+
+async function setPlanRate(userId: number, rate: number) {
+  try {
+    await requestJSON('/api/v1/crm/daily-plans/rates', {
+      method: 'PUT',
+      body: JSON.stringify({ user_id: userId, rate })
+    })
+    await loadPlanFact()
+  } catch (err) {
+    message.error(err instanceof ApiError ? err.message : 'Не удалось сохранить ставку')
+  }
+}
+
 async function deletePlan(id: number) {
   await requestJSON(`/api/v1/crm/daily-plans/${id}`, { method: 'DELETE' })
   await loadPlanFact()
@@ -454,6 +473,7 @@ onMounted(async () => {
               <tr>
                 <th>Инженер</th>
                 <th>Подразделение</th>
+                <th>Ставка</th>
                 <th>Дней в плане</th>
                 <th>План</th>
                 <th>Факт</th>
@@ -467,6 +487,17 @@ onMounted(async () => {
                   <NTag v-if="r.no_timesheet" size="tiny" :bordered="false">нет табеля</NTag>
                 </td>
                 <td>{{ subdivisionName(r.subdivision_id) }}</td>
+                <td>
+                  <NSelect
+                    v-if="canManagePlan"
+                    size="tiny"
+                    style="width: 112px"
+                    :value="r.plan_rate ?? 1"
+                    :options="planRateOptions"
+                    @update:value="(v: number) => setPlanRate(r.user_id, v)"
+                  />
+                  <span v-else>{{ (r.plan_rate ?? 1).toLocaleString('ru-RU') }}</span>
+                </td>
                 <td>{{ r.plan_days }}</td>
                 <td>{{ formatMoneyRUB(r.plan_amount) }}</td>
                 <td>{{ formatMoneyRUB(r.fact_amount) }}</td>
@@ -477,7 +508,7 @@ onMounted(async () => {
             </tbody>
           </table>
           <div class="muted note">
-            План — дневной план города смены × рабочие смены по табелю; отпуска и больничные вычитаются, б/с — нет.
+            План — дневной план города смены × рабочие смены по табелю × ставка сотрудника; отпуска и больничные вычитаются, б/с — нет.
             Факт — оплаченная доля инженера в актах по дате работ.
           </div>
 

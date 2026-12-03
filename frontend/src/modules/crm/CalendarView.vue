@@ -67,7 +67,7 @@ const slotConfirmed = ref(false)
 const pendingMove = ref<{ ev: CalendarEvent; engineerId: number; start: Date; end: Date; warnings: string[] } | null>(null)
 const anchorDate = ref(startOfWeek(new Date()))
 const selectedEngineerId = ref<number | null>(null)
-const selectedSubdivisionId = ref<number | null>(null)
+const selectedSubdivisionIds = ref<number[]>([])
 const onlyMyCalendar = ref(false)
 const onlyDuty = ref(false)
 const loading = ref(false)
@@ -77,6 +77,9 @@ const events = ref<CalendarEvent[]>([])
 const engineers = ref<UserBrief[]>([])
 const subdivisions = ref<Subdivision[]>([])
 const contractors = ref<Contractor[]>([])
+const selectedContractorOption = ref<{ label: string; value: number } | null>(null)
+const searchingContractors = ref(false)
+let contractorSearchSeq = 0
 const trafficSources = ref<TrafficSource[]>([])
 const specialNotePresets = ref<RefItem[]>([])
 const modalAddresses = ref<ContractorAddress[]>([])
@@ -174,19 +177,37 @@ const filteredEvents = computed(() =>
   })
 )
 
+const filteredEngineers = computed(() => {
+  if (selectedSubdivisionIds.value.length === 0) return orderedEngineers.value
+  const subSet = new Set(selectedSubdivisionIds.value)
+  const boardIds =
+    viewMode.value === 'board' && boardLoad.value
+      ? new Set(boardLoad.value.engineers.map((e) => e.user_id))
+      : null
+  return orderedEngineers.value.filter(
+    (e) =>
+      (e.subdivision_id != null && subSet.has(e.subdivision_id)) ||
+      (boardIds !== null && boardIds.has(e.id))
+  )
+})
+
 const engineerOptions = computed(() => [
   { label: 'Все инженеры', value: 0 },
-  ...orderedEngineers.value.map((e) => ({ label: e.full_name || e.username, value: e.id }))
+  ...filteredEngineers.value.map((e) => ({ label: e.full_name || e.username, value: e.id }))
 ])
 
-const subdivisionOptions = computed(() => [
-  { label: 'Все подразделения', value: 0 },
-  ...subdivisions.value.map((s) => ({ label: s.name, value: s.id }))
-])
-
-const contractorOptions = computed(() =>
-  contractors.value.map((c) => ({ label: c.name, value: c.id }))
+const subdivisionOptions = computed(() =>
+  subdivisions.value.map((s) => ({ label: s.name, value: s.id }))
 )
+
+const contractorOptions = computed(() => {
+  const opts = contractors.value.map((c) => ({ label: c.name, value: c.id }))
+  const pinned = selectedContractorOption.value
+  if (pinned && !opts.some((o) => o.value === pinned.value)) {
+    opts.unshift(pinned)
+  }
+  return opts
+})
 
 const addressOptions = computed(() =>
   modalAddresses.value.map((a) => ({ label: a.address, value: a.id }))
@@ -312,11 +333,14 @@ async function loadCalendar() {
     } else if (onlyMyCalendar.value && auth.user?.id) {
       params.set('engineer_id', String(auth.user.id))
     }
-    if (selectedSubdivisionId.value && selectedSubdivisionId.value > 0) {
-      params.set('subdivision_id', String(selectedSubdivisionId.value))
+    if (selectedSubdivisionIds.value.length === 1) {
+      params.set('subdivision_id', String(selectedSubdivisionIds.value[0]))
+    } else if (selectedSubdivisionIds.value.length > 1) {
+      params.set('subdivision_ids', selectedSubdivisionIds.value.join(','))
     }
     const loadParams = new URLSearchParams({ date: from })
     if (params.has('subdivision_id')) loadParams.set('subdivision_id', params.get('subdivision_id') ?? '')
+    if (params.has('subdivision_ids')) loadParams.set('subdivision_ids', params.get('subdivision_ids') ?? '')
     const [list, load] = await Promise.all([
       requestJSON<CalendarEvent[]>(`/api/v1/crm/applications/calendar?${params}`),
       isBoard ? requestJSON<CalendarLoad>(`/api/v1/crm/calendar/load?${loadParams}`) : Promise.resolve(null)
@@ -331,6 +355,55 @@ async function loadCalendar() {
     errorMsg.value = err instanceof ApiError ? err.message : 'Не удалось загрузить календарь'
   } finally {
     loading.value = false
+  }
+}
+
+async function searchContractorsRemote(query: string) {
+  const seq = ++contractorSearchSeq
+  searchingContractors.value = true
+  try {
+    const q = query.trim()
+    const url = q
+      ? `/api/v1/crm/contractors?q=${encodeURIComponent(q)}&limit=50`
+      : '/api/v1/crm/contractors?limit=100'
+    const res = await requestJSON<{ items: Contractor[] }>(url)
+    if (seq !== contractorSearchSeq) return
+    contractors.value = res?.items ?? []
+  } catch {
+    // Сбой промежуточного поискового запроса не блокирует форму.
+  } finally {
+    if (seq === contractorSearchSeq) searchingContractors.value = false
+  }
+}
+
+async function onContractorSelect(cid: number | null) {
+  appForm.value.contractor_id = cid
+  appForm.value.address_id = null
+  const found = cid ? contractors.value.find((c) => c.id === cid) : null
+  selectedContractorOption.value = found ? { label: found.name, value: found.id } : null
+  await loadContractorAddresses(cid)
+  if (cid && appForm.value.contractor_id === cid && modalAddresses.value.length > 0) {
+    appForm.value.address_id = modalAddresses.value[0].id
+  }
+}
+
+function onSubdivisionsChange(next: number[]) {
+  selectedSubdivisionIds.value = next
+  // Сбрасываем старый ответ расписания, чтобы до ответа сервера в списке не мигали инженеры прошлого города.
+  boardLoad.value = null
+  if (next.length > 0) {
+    const subSet = new Set(next)
+    const allowed = new Set(
+      orderedEngineers.value
+        .filter((e) => e.subdivision_id != null && subSet.has(e.subdivision_id))
+        .map((e) => e.id)
+    )
+    if (selectedEngineerId.value && !allowed.has(selectedEngineerId.value)) {
+      selectedEngineerId.value = null
+    }
+    if (boardEngineerIds.value.length > 0) {
+      boardEngineerIds.value = boardEngineerIds.value.filter((id) => allowed.has(id))
+    }
   }
 }
 
@@ -465,10 +538,24 @@ async function openCreateModal(prefill?: {
     start.setMinutes(0, 0, 0)
   }
   const end = prefill?.end ? new Date(prefill.end) : new Date(start.getTime() + 2 * 60 * 60 * 1000)
+  selectedContractorOption.value = null
+  if (prefill?.contractorId) {
+    const known = contractors.value.find((c) => c.id === prefill.contractorId)
+    if (known) {
+      selectedContractorOption.value = { label: known.name, value: known.id }
+    } else {
+      try {
+        const c = await requestJSON<Contractor>(`/api/v1/crm/contractors/${prefill.contractorId}`)
+        if (c) selectedContractorOption.value = { label: c.name, value: c.id }
+      } catch {
+        // Если карточка контрагента недоступна, оставляем ручной выбор в модалке.
+      }
+    }
+  }
   appForm.value = {
-    contractor_id: prefill?.contractorId ?? contractors.value[0]?.id ?? null,
+    contractor_id: prefill?.contractorId ?? null,
     address_id: prefill?.addressId ?? null,
-    engineer_id: prefill?.engineerId ?? (selectedEngineerId.value || orderedEngineers.value[0]?.id || null),
+    engineer_id: prefill?.engineerId ?? (selectedEngineerId.value || filteredEngineers.value[0]?.id || orderedEngineers.value[0]?.id || null),
     executor_ids: [],
     traffic_source_id: null,
     planned_sum: 0,
@@ -495,6 +582,9 @@ async function openEditModal(ev: CalendarEvent) {
   modalError.value = ''
   slotWarnings.value = []
   slotConfirmed.value = false
+  selectedContractorOption.value = ev.contractor_id
+    ? { label: ev.contractor_name, value: ev.contractor_id }
+    : null
   await loadContractorAddresses(ev.contractor_id)
   try {
     const full = await requestJSON<Application>(`/api/v1/crm/applications/${ev.id}`)
@@ -718,7 +808,7 @@ async function discussWithAI(ev: CalendarEvent) {
 // Пока не применены сохранённые настройки, смена режима не должна запускать лишнюю загрузку.
 const metaReady = ref(false)
 
-watch([anchorDate, boardDate, viewMode, selectedEngineerId, selectedSubdivisionId, onlyMyCalendar], () => {
+watch([anchorDate, boardDate, viewMode, selectedEngineerId, () => selectedSubdivisionIds.value.join(','), onlyMyCalendar], () => {
   if (!metaReady.value) return
   void loadCalendar()
 })
@@ -738,15 +828,6 @@ watch(
   }
 )
 
-watch(
-  () => appForm.value.contractor_id,
-  (cid) => {
-    if (modalOpen.value && cid) {
-      void loadContractorAddresses(cid)
-    }
-  }
-)
-
 onMounted(async () => {
   await loadMeta()
   metaReady.value = true
@@ -763,7 +844,7 @@ onMounted(async () => {
 <template>
   <div class="calendar-page">
     <div class="toolbar">
-      <NSpace align="center">
+      <div class="toolbar-controls">
         <NButton @click="shiftRange(-1)">← Назад</NButton>
         <NButton :type="viewMode === 'board' && toISODate(boardDate) === toISODate(new Date()) ? 'primary' : 'default'" @click="resetToday">Сегодня</NButton>
         <NButton
@@ -809,10 +890,15 @@ onMounted(async () => {
         />
         <NSelect
           v-if="auth.hasPerm('crm.calendar.select_subdivision') && subdivisions.length > 0"
-          style="width: 200px"
-          :value="selectedSubdivisionId ?? 0"
+          :value="selectedSubdivisionIds"
+          multiple
+          clearable
+          filterable
+          max-tag-count="responsive"
+          style="width: 240px"
+          placeholder="Все подразделения"
           :options="subdivisionOptions"
-          @update:value="(v) => (selectedSubdivisionId = Number(v) === 0 ? null : Number(v))"
+          @update:value="onSubdivisionsChange"
         />
         <NButton :type="onlyMyCalendar ? 'primary' : 'default'" secondary @click="onlyMyCalendar = !onlyMyCalendar">
           Мой календарь
@@ -821,7 +907,7 @@ onMounted(async () => {
           Дежурные
         </NButton>
         <NButton secondary @click="settingsModalOpen = true">Настройки</NButton>
-      </NSpace>
+      </div>
       <NButton
         v-if="auth.hasPerm('crm.application.create')"
         type="primary"
@@ -1088,7 +1174,17 @@ onMounted(async () => {
       </NAlert>
       <NForm label-placement="top">
         <NFormItem label="Контрагент">
-          <NSelect v-model:value="appForm.contractor_id" filterable :options="contractorOptions" />
+          <NSelect
+            :value="appForm.contractor_id"
+            filterable
+            remote
+            clearable
+            :loading="searchingContractors"
+            placeholder="Начните вводить ФИО, телефон или адрес..."
+            :options="contractorOptions"
+            @search="searchContractorsRemote"
+            @update:value="onContractorSelect"
+          />
         </NFormItem>
         <NFormItem label="Адрес объекта">
           <NSelect v-model:value="appForm.address_id" filterable :options="addressOptions" />
@@ -1229,7 +1325,14 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 10px;
+}
+.toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }
 .calendar-grid {
   display: grid;
