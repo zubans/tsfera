@@ -35,15 +35,15 @@ func (m *Module) SearchSources() []platform.IndexSource { return nil }
 
 func (m *Module) Permissions() []platform.PermissionDef {
 	return platform.WithMigrationPermissions("admin", []platform.PermissionDef{
-		{Key: "admin.model_access.manage", Group: "admin", Resource: "model_access", Action: "manage", Description: "Админ.ИИ-модели.Управление доступом"},
-		{Key: "admin.user.view", Group: "admin", Resource: "user", Action: "view", Description: "Админ.Пользователи.Просмотр"},
-		{Key: "admin.user.create", Group: "admin", Resource: "user", Action: "create", Description: "Админ.Пользователи.Создание"},
-		{Key: "admin.user.update", Group: "admin", Resource: "user", Action: "update", Description: "Админ.Пользователи.Редактирование"},
-		{Key: "admin.user.change_password", Group: "admin", Resource: "user", Action: "change_password", Description: "Админ.Пользователи.Смена пароля"},
-		{Key: "admin.user.without_subdivision", Group: "admin", Resource: "user", Action: "without_subdivision", Description: "Админ.Пользователи.Без ограничения по подразделению"},
-		{Key: "admin.role.view", Group: "admin", Resource: "role", Action: "view", Description: "Админ.Роли.Просмотр"},
-		{Key: "admin.role.update", Group: "admin", Resource: "role", Action: "update", Description: "Админ.Роли.Редактирование"},
-		{Key: "admin.role.delete", Group: "admin", Resource: "role", Action: "delete", Description: "Админ.Роли.Удаление"},
+		{Key: "admin.model_access.manage", Group: "admin", Resource: "model_access", Action: "manage", Description: "Управление доступом к ИИ-моделям"},
+		{Key: "admin.user.view", Group: "admin", Resource: "user", Action: "view", Description: "Просмотр пользователей"},
+		{Key: "admin.user.create", Group: "admin", Resource: "user", Action: "create", Description: "Создание пользователей"},
+		{Key: "admin.user.update", Group: "admin", Resource: "user", Action: "update", Description: "Редактирование пользователей"},
+		{Key: "admin.user.change_password", Group: "admin", Resource: "user", Action: "change_password", Description: "Смена пароля пользователей"},
+		{Key: "admin.user.without_subdivision", Group: "admin", Resource: "user", Action: "without_subdivision", Description: "Доступ ко всем подразделениям (сотрудники, календарь, отчёты)"},
+		{Key: "admin.role.view", Group: "admin", Resource: "role", Action: "view", Description: "Просмотр ролей и прав"},
+		{Key: "admin.role.update", Group: "admin", Resource: "role", Action: "update", Description: "Редактирование ролей"},
+		{Key: "admin.role.delete", Group: "admin", Resource: "role", Action: "delete", Description: "Удаление ролей"},
 	})
 }
 

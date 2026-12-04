@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -418,8 +419,23 @@ func (h *Handler) listPermissions(w http.ResponseWriter, r *http.Request) {
 	platform.WriteJSON(w, http.StatusOK, list)
 }
 
+// roleNameParam достаёт имя роли из пути. Символы вроде «+» и «&» браузер кодирует, и тогда chi
+// отдаёт параметр в закодированном виде, поэтому декодируем сами. Пробелы по краям убираем сразу,
+// чтобы проверка «создание или правка» видела то же имя, что сохранит сервис.
+func roleNameParam(r *http.Request) (string, error) {
+	name, err := url.PathUnescape(chi.URLParam(r, "name"))
+	if err != nil {
+		return "", platform.NewValidation("Некорректное имя роли", map[string]string{"name": "Некорректная кодировка"})
+	}
+	return strings.TrimSpace(name), nil
+}
+
 func (h *Handler) saveRole(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
+	name, err := roleNameParam(r)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
 	ac, _ := platform.AuthFromContext(r.Context())
 	roles, err := h.svc.ListRoles(r.Context())
 	if err != nil {
@@ -454,7 +470,11 @@ func (h *Handler) saveRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteRole(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
+	name, err := roleNameParam(r)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
 	if err := h.svc.DeleteRole(r.Context(), name); err != nil {
 		platform.WriteError(w, h.logger, err)
 		return

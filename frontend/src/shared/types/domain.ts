@@ -41,6 +41,7 @@ export interface Role {
   description: string
   is_system: boolean
   permissions: string[]
+  users_count?: number
 }
 
 export interface PermissionDef {
@@ -922,4 +923,66 @@ export interface PlanFactReport {
   plan_amount: number
   fact_amount: number
   percent: number | null
+}
+
+// Задачник: поручения сотрудникам. Статусы: 1 — запланирована, 2 — в работе, 3 — выполнена;
+// срочность: 1 — не срочно, 2 — умеренно срочно, 3 — срочно.
+export type AssignmentStatus = 1 | 2 | 3
+export type AssignmentPriority = 1 | 2 | 3
+
+export interface Assignment {
+  id: number
+  title: string
+  description: string
+  result: string
+  status: AssignmentStatus
+  priority: AssignmentPriority
+  created_by: number
+  created_by_name?: string
+  assigned_user_id: number
+  assigned_name?: string
+  deadline?: string | null
+  remind_at?: string | null
+  reminded_at?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  overdue: boolean
+  on_time?: boolean | null
+  late_minutes?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AssignmentInput {
+  title?: string
+  description: string
+  assigned_user_id?: number | null
+  priority: AssignmentPriority
+  deadline?: string | null
+  remind_at?: string | null
+}
+
+export interface AssignmentCounts {
+  active: number
+  planned: number
+  urgent: number
+  overdue: number
+}
+
+// Личная сводка инженера по плану и факту.
+export interface PlanPeriodSummary {
+  from: string
+  to: string
+  plan_days: number
+  plan_amount: number
+  fact_amount: number
+  remaining: number
+  percent?: number | null
+}
+
+export interface MyPlanSummary {
+  has_plan: boolean
+  plan_rate: number
+  today: PlanPeriodSummary
+  month: PlanPeriodSummary
 }

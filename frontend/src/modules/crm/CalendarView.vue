@@ -26,6 +26,7 @@ import {
 } from 'naive-ui'
 import EngineerScheduleBoard from './EngineerScheduleBoard.vue'
 import EngineerWeekGrid from './EngineerWeekGrid.vue'
+import MyPlanSummaryCard from '@/components/MyPlanSummaryCard.vue'
 import { requestJSON, ApiError } from '@/shared/api/http'
 import {
   formatPhoneRU,
@@ -53,6 +54,10 @@ import type {
 } from '@/shared/types/domain'
 
 const auth = useAuthStore()
+// Инженер видит свою дневную и месячную норму прямо над календарём.
+const showMyPlan = computed(
+  () => !!auth.user?.is_engineer && ['crm.plan.view_own', 'crm.plan.view', 'crm.plan.manage'].some((p) => auth.hasPerm(p))
+)
 const realtime = useRealtimeStore()
 const route = useRoute()
 const router = useRouter()
@@ -888,6 +893,7 @@ onMounted(async () => {
 
 <template>
   <div class="calendar-page">
+    <MyPlanSummaryCard v-if="showMyPlan" style="margin-bottom: 12px" />
     <div class="toolbar">
       <div class="toolbar-controls">
         <NButton @click="shiftRange(-1)">← Назад</NButton>

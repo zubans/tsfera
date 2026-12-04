@@ -58,7 +58,7 @@ func (m *Module) MountHTTP(r chi.Router) {
 }
 
 func (m *Module) Permissions() []platform.PermissionDef {
-	return platform.WithMigrationPermissions("crm", []platform.PermissionDef{
+	return platform.WithMigrationPermissions("crm", append([]platform.PermissionDef{
 		{Key: "crm.contractor.view", Group: "CRM", Resource: "contractor", Action: "view", Description: "Просмотр доступных контрагентов"},
 		{Key: "crm.contractor.view_all", Group: "CRM", Resource: "contractor", Action: "view_all", Description: "Просмотр всей базы контрагентов (без правила ±3 дней)"},
 		{Key: "crm.contractor.create", Group: "CRM", Resource: "contractor", Action: "create", Description: "Создание контрагентов"},
@@ -107,7 +107,24 @@ func (m *Module) Permissions() []platform.PermissionDef {
 		{Key: "crm.plan.view", Group: "CRM", Resource: "plan", Action: "view", Description: "Просмотр плана и факта всех инженеров"},
 		{Key: "crm.plan.view_own", Group: "CRM", Resource: "plan", Action: "view_own", Description: "Просмотр своего плана и факта"},
 		{Key: "crm.plan.manage", Group: "CRM", Resource: "plan", Action: "manage", Description: "Установка дневного плана по подразделениям"},
-	})
+		{Key: "crm.assignment.view", Group: "CRM", Resource: "assignment", Action: "view", Description: "Задачник: журнал своих задач и работа с ними"},
+		{Key: "crm.assignment.create", Group: "CRM", Resource: "assignment", Action: "create", Description: "Задачник: постановка задач себе и коллегам"},
+		{Key: "crm.assignment.view_all", Group: "CRM", Resource: "assignment", Action: "view_all", Description: "Задачник: журнал задач всех сотрудников"},
+		{Key: "crm.assignment.manage", Group: "CRM", Resource: "assignment", Action: "manage", Description: "Задачник: редактирование, переназначение и удаление любых задач"},
+	}, refKindPermissions()...))
+}
+
+// refKindPermissions регистрирует права справочников, которые проверяются по виду справочника,
+// но отсутствуют в карте прав legacy-системы. Названия берутся из общего каталога платформы.
+func refKindPermissions() []platform.PermissionDef {
+	var out []platform.PermissionDef
+	for _, kind := range []string{"manufacturer", "equipment_type"} {
+		for _, action := range []string{"view", "create", "update", "delete"} {
+			key := "crm.ref." + kind + "." + action
+			out = append(out, platform.PermissionDef{Key: key, Group: "CRM", Resource: "ref." + kind, Action: action, Description: key})
+		}
+	}
+	return out
 }
 
 func (m *Module) Workers() []platform.PeriodicJob {
@@ -141,6 +158,14 @@ func (m *Module) Workers() []platform.PeriodicJob {
 			Interval: 1 * time.Minute,
 			Run: func(ctx context.Context) error {
 				_, err := m.Service.CheckOverdueTasks(ctx)
+				return err
+			},
+		},
+		{
+			Name:     "crm_assignment_reminders",
+			Interval: 30 * time.Second,
+			Run: func(ctx context.Context) error {
+				_, err := m.Service.ProcessAssignmentReminders(ctx)
 				return err
 			},
 		},

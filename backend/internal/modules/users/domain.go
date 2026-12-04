@@ -68,6 +68,8 @@ type Role struct {
 	Description string   `json:"description"`
 	IsSystem    bool     `json:"is_system"`
 	Permissions []string `json:"permissions"`
+	// UsersCount — сколько сотрудников носят роль; роль с сотрудниками не удаляется.
+	UsersCount int `json:"users_count"`
 }
 
 // APIToken используется мобильными клиентами (X-API-key) и ИИ-агентами (Bearer).

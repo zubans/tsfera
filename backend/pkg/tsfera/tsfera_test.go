@@ -121,3 +121,40 @@ func TestPlatformCompositionFullAndCRMOnlyAndHostExtension(t *testing.T) {
 		t.Fatalf("expected only users+crm in CRM-only mode, got %d modules", len(crmOnly.Modules))
 	}
 }
+
+// Редактор ролей показывает права по разделам и с русскими названиями: технический ключ вместо названия недопустим.
+func TestPermissionsHaveSectionsAndTitles(t *testing.T) {
+	p, err := newPlatformWithRepos(context.Background(), Config{
+		EnableDocsAndAI: true,
+		ExtraModules:    []platform.Module{customHostModule{}},
+	}, repositories{
+		users: (*users.PgRepository)(nil),
+		crm:   (*crm.PgRepository)(nil),
+		docs:  (*docs.PgRepository)(nil),
+		ai:    (*ai.PgRepository)(nil),
+		chat:  (*chat.PgRepository)(nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	perms := p.Permissions()
+	if missing := platform.MissingPermissionTitles(perms); len(missing) > 0 {
+		t.Fatalf("права без русского названия: %v", missing)
+	}
+	groups := map[string]string{}
+	for _, prm := range perms {
+		groups[prm.Key] = prm.Group
+	}
+	for key, want := range map[string]string{
+		"crm.certificate.delete":                        "Акты",
+		"crm.report.engineers.allow_select_subdivision": "Отчёты и аналитика",
+		"crm.assignment.create":                         "Задачи",
+		"crm.plan.view_own":                             "Табель и план",
+		"admin.user.without_subdivision":                "Справочники и администрирование",
+		"billing.invoice.view":                          "Биллинг",
+	} {
+		if groups[key] != want {
+			t.Fatalf("%s: раздел %q, ожидали %q", key, groups[key], want)
+		}
+	}
+}

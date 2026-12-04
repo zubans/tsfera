@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -536,19 +537,72 @@ func (s *Service) SaveRole(ctx context.Context, name, description string, perms 
 	if name == "" {
 		return nil, platform.NewValidation("Укажите имя роли", map[string]string{"name": "обязательно"})
 	}
+	if utf8.RuneCountInString(name) > 64 || strings.ContainsAny(name, "/?#") {
+		return nil, platform.NewValidation("Некорректное имя роли", map[string]string{"name": "До 64 символов, без / ? #"})
+	}
 	if name == SuperRoleName {
 		return nil, platform.NewForbidden("Нельзя изменять или удалять операции привилегированной роли superadmin")
 	}
-	r := &Role{Name: name, Description: strings.TrimSpace(description), Permissions: perms}
+	clean, err := s.knownPermissions(ctx, perms)
+	if err != nil {
+		return nil, err
+	}
+	r := &Role{Name: name, Description: strings.TrimSpace(description), Permissions: clean}
 	if err := s.repo.SaveRole(ctx, r); err != nil {
 		return nil, err
 	}
 	return s.repo.GetRole(ctx, name)
 }
 
+// knownPermissions убирает повторы и отклоняет ключи, которых нет в реестре прав.
+func (s *Service) knownPermissions(ctx context.Context, perms []string) ([]string, error) {
+	defs, err := s.repo.ListPermissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(defs))
+	for _, d := range defs {
+		known[d.Key] = true
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(perms))
+	var unknown []string
+	for _, p := range perms {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if !known[p] {
+			unknown = append(unknown, p)
+			continue
+		}
+		out = append(out, p)
+	}
+	if len(unknown) > 0 {
+		return nil, platform.NewValidation("Неизвестные права: "+strings.Join(unknown, ", "), map[string]string{"permissions": "Неизвестный ключ"})
+	}
+	return out, nil
+}
+
+// DeleteRole удаляет пользовательскую роль. Роль, назначенную сотрудникам, не удаляем:
+// иначе они молча лишились бы прав.
 func (s *Service) DeleteRole(ctx context.Context, name string) error {
 	if name == SuperRoleName {
 		return platform.NewForbidden("Нельзя удалить привилегированную роль superadmin")
+	}
+	role, err := s.repo.GetRole(ctx, name)
+	if err != nil {
+		return err
+	}
+	if role == nil {
+		return platform.NewNotFound("Роль не найдена")
+	}
+	if role.IsSystem {
+		return platform.NewForbidden("Системную роль удалить нельзя")
+	}
+	if role.UsersCount > 0 {
+		return platform.NewConflict(fmt.Sprintf("Роль назначена сотрудникам (%d) — сначала снимите её", role.UsersCount))
 	}
 	return s.repo.DeleteRole(ctx, name)
 }

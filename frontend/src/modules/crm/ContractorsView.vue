@@ -710,7 +710,7 @@ onMounted(async () => {
               <NSpace justify="space-between" align="center">
                 <strong>Адреса и оборудование</strong>
                 <NButton
-                  v-if="auth.hasPerm('crm.contractor.update')"
+                  v-if="auth.hasPerm('crm.address.create')"
                   size="tiny"
                   type="primary"
                   @click="openAddressModal()"
@@ -724,9 +724,9 @@ onMounted(async () => {
                 <template #header-extra>
                   <NSpace :size="4">
                     <NButton size="tiny" secondary @click="checkAddressSubscription(addr.id)">Подписка</NButton>
-                    <NButton size="tiny" @click="openAttachEquipment(addr.id)">+ Оборудование</NButton>
-                    <NButton size="tiny" @click="openAddressModal(addr)">Изм.</NButton>
-                    <NButton size="tiny" type="error" ghost @click="deleteAddress(addr.id)">Уд.</NButton>
+                    <NButton v-if="auth.hasPerm('crm.address.update')" size="tiny" @click="openAttachEquipment(addr.id)">+ Оборудование</NButton>
+                    <NButton v-if="auth.hasPerm('crm.address.update')" size="tiny" @click="openAddressModal(addr)">Изм.</NButton>
+                    <NButton v-if="auth.hasPerm('crm.address.delete')" size="tiny" type="error" ghost @click="deleteAddress(addr.id)">Уд.</NButton>
                   </NSpace>
                 </template>
                 <div v-if="addrSubCheck[addr.id]" style="margin-bottom: 4px">
@@ -746,7 +746,7 @@ onMounted(async () => {
                 <div v-if="addr.comment" class="muted">{{ addr.comment }}</div>
                 <div v-for="ae in addr.equipments" :key="ae.id" class="eq-row">
                   <span>{{ ae.equipment_name }} · S/N: {{ ae.serial_number || '—' }}</span>
-                  <NButton size="tiny" text type="error" @click="detachEquipment(ae.id)">
+                  <NButton v-if="auth.hasPerm('crm.address.update')" size="tiny" text type="error" @click="detachEquipment(ae.id)">
                     Убрать
                   </NButton>
                 </div>

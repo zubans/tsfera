@@ -756,13 +756,21 @@ func percentOf(fact, plan float64) *float64 {
 // рабочий день по табелю (без отпусков и больничных); факт — оплаченная доля инженера в актах по дате работ.
 // План подразделения — сумма планов его инженеров. Инженер без права видеть всех получает только свою строку.
 func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from, to time.Time, subdivisionID *int64) (*PlanFactReport, error) {
+	var onlyUserID *int64
+	if auth != nil && !auth.HasPermission("crm.plan.view") && !auth.HasPermission("crm.plan.manage") {
+		onlyUserID = &auth.UserID
+	}
+	return s.planFact(ctx, from, to, subdivisionID, onlyUserID)
+}
+
+// planFact считает отчёт план/факт; onlyUserID ограничивает его одной строкой сотрудника.
+func (s *Service) planFact(ctx context.Context, from, to time.Time, subdivisionID, onlyUserID *int64) (*PlanFactReport, error) {
 	if !to.After(from) {
 		return nil, platform.NewValidation("Конец периода должен быть позже начала", nil)
 	}
 	if s.users == nil {
 		return nil, platform.NewNotConfigured("Справочник сотрудников недоступен")
 	}
-	ownOnly := auth != nil && !auth.HasPermission("crm.plan.view") && !auth.HasPermission("crm.plan.manage")
 	cfg := s.calendarLoadSettings(ctx)
 	planRates := s.engineerPlanRates(ctx)
 	workers, err := s.users.ListActiveWorkers(ctx, true, false, nil)
@@ -785,7 +793,7 @@ func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from
 	var rows []PlanFactRow
 	var ids []int64
 	for _, w := range workers {
-		if slices.Contains(cfg.ServiceUserIDs, w.ID) || (ownOnly && w.ID != auth.UserID) {
+		if slices.Contains(cfg.ServiceUserIDs, w.ID) || (onlyUserID != nil && w.ID != *onlyUserID) {
 			continue
 		}
 		days := CountPlanDays(entriesByUser[w.ID], from, to, loc)
@@ -844,4 +852,68 @@ func (s *Service) PlanFact(ctx context.Context, auth *platform.AuthContext, from
 	}
 	rep.Percent = percentOf(rep.FactAmount, rep.PlanAmount)
 	return rep, nil
+}
+
+// PlanPeriodSummary — план и факт сотрудника за период для личной сводки.
+type PlanPeriodSummary struct {
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	PlanDays   int      `json:"plan_days"`
+	PlanAmount float64  `json:"plan_amount"`
+	FactAmount float64  `json:"fact_amount"`
+	Remaining  float64  `json:"remaining"`
+	Percent    *float64 `json:"percent"`
+}
+
+// MyPlanSummary — личная сводка инженера: план и факт за сегодня и с начала месяца.
+type MyPlanSummary struct {
+	HasPlan  bool              `json:"has_plan"`
+	PlanRate float64           `json:"plan_rate"`
+	Today    PlanPeriodSummary `json:"today"`
+	Month    PlanPeriodSummary `json:"month"`
+}
+
+func planPeriodSummary(rep *PlanFactReport, userID int64, from, to time.Time) (PlanPeriodSummary, *PlanFactRow) {
+	out := PlanPeriodSummary{From: from.Format("2006-01-02"), To: to.AddDate(0, 0, -1).Format("2006-01-02")}
+	for i := range rep.Rows {
+		row := &rep.Rows[i]
+		if row.UserID != userID {
+			continue
+		}
+		out.PlanDays, out.PlanAmount, out.FactAmount, out.Percent = row.PlanDays, row.PlanAmount, row.FactAmount, row.Percent
+		out.Remaining = math.Max(0, row.PlanAmount-row.FactAmount)
+		return out, row
+	}
+	return out, nil
+}
+
+// MyPlanSummary показывает сотруднику его дневной план по табелю и выручку по актам, чтобы не считать вручную.
+func (s *Service) MyPlanSummary(ctx context.Context, auth *platform.AuthContext) (*MyPlanSummary, error) {
+	if auth == nil {
+		return nil, platform.NewUnauthorized("Требуется авторизация")
+	}
+	loc := s.moscowLoc()
+	now := s.now().In(loc)
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
+	uid := auth.UserID
+
+	todayRep, err := s.planFact(ctx, dayStart, dayStart.AddDate(0, 0, 1), nil, &uid)
+	if err != nil {
+		return nil, err
+	}
+	monthRep, err := s.planFact(ctx, monthStart, monthStart.AddDate(0, 1, 0), nil, &uid)
+	if err != nil {
+		return nil, err
+	}
+	out := &MyPlanSummary{PlanRate: 1}
+	var todayRow, monthRow *PlanFactRow
+	out.Today, todayRow = planPeriodSummary(todayRep, uid, dayStart, dayStart.AddDate(0, 0, 1))
+	out.Month, monthRow = planPeriodSummary(monthRep, uid, monthStart, monthStart.AddDate(0, 1, 0))
+	if monthRow != nil {
+		out.HasPlan, out.PlanRate = true, monthRow.PlanRate
+	} else if todayRow != nil {
+		out.HasPlan, out.PlanRate = true, todayRow.PlanRate
+	}
+	return out, nil
 }

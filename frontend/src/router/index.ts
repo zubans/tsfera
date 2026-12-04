@@ -55,6 +55,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/modules/crm/TasksView.vue')
   },
   {
+    path: '/crm/assignments',
+    name: 'crm-assignments',
+    meta: { perm: 'crm.assignment.view', title: 'Задачник' },
+    component: () => import('@/modules/crm/AssignmentsView.vue')
+  },
+  {
     path: '/crm/calls',
     name: 'crm-calls',
     meta: { perm: 'crm.call.view', title: 'Звонки' },

@@ -29,6 +29,7 @@ func (h *Handler) mountSchedule(cr chi.Router) {
 	cr.With(platform.RequirePermission("crm.plan.manage")).Put("/daily-plans/rates", h.saveEngineerPlanRate)
 	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.plan.view_own")).Get("/reports/plan-fact", h.planFactReport)
 	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.report.view")).Post("/reports/payroll-xlsx", h.fillPayrollXLSX)
+	cr.With(platform.RequireAnyPermission("crm.plan.view_own", "crm.plan.view", "crm.plan.manage")).Get("/my-plan-summary", h.myPlanSummary)
 }
 
 // parsePeriod разбирает даты from/to («ГГГГ-ММ-ДД», to включительно) в полуоткрытый интервал по Москве.
@@ -304,4 +305,14 @@ func filledPayrollFilename(header *multipart.FileHeader) string {
 		return fallback
 	}
 	return strings.TrimSuffix(base, ext) + "_filled.xlsx"
+}
+
+func (h *Handler) myPlanSummary(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	out, err := h.svc.MyPlanSummary(r.Context(), ac)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, out)
 }

@@ -239,7 +239,7 @@ func (p *Platform) Permissions() []platform.PermissionDef {
 			}
 		}
 	}
-	return out
+	return platform.LocalizePermissions(out)
 }
 
 // Mount подключает HTTP-маршруты и WebSocket-эндпоинты всех модулей к переданному chi.Router внешнего проекта.

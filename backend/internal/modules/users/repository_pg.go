@@ -258,7 +258,10 @@ func (r *PgRepository) GetUserPermissions(ctx context.Context, userID int64) ([]
 }
 
 func (r *PgRepository) ListRoles(ctx context.Context) ([]Role, error) {
-	rows, err := r.db.Query(ctx, `SELECT name, description, is_system FROM users_roles ORDER BY is_system DESC, name`)
+	rows, err := r.db.Query(ctx, `
+		SELECT name, description, is_system,
+		       (SELECT COUNT(*) FROM users_user_roles ur WHERE ur.role_name = users_roles.name)
+		FROM users_roles ORDER BY is_system DESC, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +269,7 @@ func (r *PgRepository) ListRoles(ctx context.Context) ([]Role, error) {
 	var roles []Role
 	for rows.Next() {
 		var role Role
-		if err := rows.Scan(&role.Name, &role.Description, &role.IsSystem); err != nil {
+		if err := rows.Scan(&role.Name, &role.Description, &role.IsSystem, &role.UsersCount); err != nil {
 			return nil, err
 		}
 		roles = append(roles, role)
@@ -286,8 +289,11 @@ func (r *PgRepository) ListRoles(ctx context.Context) ([]Role, error) {
 
 func (r *PgRepository) GetRole(ctx context.Context, name string) (*Role, error) {
 	var role Role
-	err := r.db.QueryRow(ctx, `SELECT name, description, is_system FROM users_roles WHERE name=$1`, name).
-		Scan(&role.Name, &role.Description, &role.IsSystem)
+	err := r.db.QueryRow(ctx, `
+		SELECT name, description, is_system,
+		       (SELECT COUNT(*) FROM users_user_roles ur WHERE ur.role_name = users_roles.name)
+		FROM users_roles WHERE name=$1`, name).
+		Scan(&role.Name, &role.Description, &role.IsSystem, &role.UsersCount)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, platform.NewNotFound("Роль не найдена")
@@ -320,25 +326,27 @@ func (r *PgRepository) getRolePermissions(ctx context.Context, roleName string) 
 }
 
 func (r *PgRepository) SaveRole(ctx context.Context, role *Role) error {
-	if _, err := r.db.Exec(ctx, `
-		INSERT INTO users_roles (name, description, is_system)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description
-	`, role.Name, role.Description, role.IsSystem); err != nil {
-		return err
+	// Одним запросом, чтобы роль не оставалась без прав при сбое посередине.
+	// Удаляются только снятые права: удалить и тут же вставить ту же строку в одном запросе нельзя.
+	perms := role.Permissions
+	if perms == nil {
+		perms = []string{}
 	}
-	if _, err := r.db.Exec(ctx, `DELETE FROM users_role_permissions WHERE role_name=$1`, role.Name); err != nil {
-		return err
-	}
-	for _, perm := range role.Permissions {
-		if _, err := r.db.Exec(ctx,
-			`INSERT INTO users_role_permissions (role_name, permission_key) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-			role.Name, perm,
-		); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := r.db.Exec(ctx, `
+		WITH upsert AS (
+			INSERT INTO users_roles (name, description, is_system)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description
+			RETURNING name
+		), removed AS (
+			DELETE FROM users_role_permissions
+			WHERE role_name = $1 AND permission_key <> ALL($4::text[])
+		)
+		INSERT INTO users_role_permissions (role_name, permission_key)
+		SELECT (SELECT name FROM upsert), p FROM unnest($4::text[]) AS p
+		ON CONFLICT DO NOTHING
+	`, role.Name, role.Description, role.IsSystem, perms)
+	return err
 }
 
 func (r *PgRepository) DeleteRole(ctx context.Context, name string) error {
