@@ -275,7 +275,7 @@ func TestComputeDayLoad(t *testing.T) {
 func TestCountPlanDays(t *testing.T) {
 	sub2 := int64(2)
 	entries := []TimesheetEntry{
-		{Kind: TimesheetWork, StartsAt: at(2, 9, 0), EndsAt: at(3, 9, 0)},                         // суточная — один день
+		{Kind: TimesheetWork, StartsAt: at(2, 9, 0), EndsAt: at(3, 9, 0)},                        // суточная — один день
 		{Kind: TimesheetWork, StartsAt: at(4, 8, 0), EndsAt: at(4, 17, 0), SubdivisionID: &sub2}, // в другом городе
 		{Kind: TimesheetWork, StartsAt: at(5, 8, 0), EndsAt: at(5, 17, 0)},
 		{Kind: TimesheetSick, StartsAt: at(5, 0, 0), EndsAt: at(6, 0, 0)}, // больничный — минус день
@@ -488,5 +488,42 @@ func TestRescheduleApplication(t *testing.T) {
 	got := repo.apps[100]
 	if got.EngineerID != 11 || len(got.ExecutorIDs) != 0 || !got.PlanDatetimeFrom.Equal(at(21, 11, 0)) {
 		t.Fatalf("moved: %+v", got)
+	}
+}
+
+func TestMyPlanSummary(t *testing.T) {
+	svc, repo, mgr := scheduleFixture(t)
+	ctx := context.Background()
+	if _, err := svc.SaveDailyPlan(ctx, mgr, 1, 10000, "2026-11-01"); err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []int{5, 21, 23} {
+		if _, err := svc.CreateTimesheetEntry(ctx, mgr, TimesheetEntry{UserID: 10, Kind: TimesheetWork, StartsAt: at(day, 8, 0), EndsAt: at(day, 17, 0)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo.certs[600] = &Certificate{ID: 600, EngineerID: 10, WorkDate: at(21, 11, 0), TotalAmount: 9000, PaidAmount: 6000}
+	repo.certs[601] = &Certificate{ID: 601, EngineerID: 10, WorkDate: at(5, 11, 0), TotalAmount: 4000, PaidAmount: 4000}
+
+	// Инженер видит только свою сводку, даже без права смотреть план всех.
+	eng := &platform.AuthContext{UserID: 10, Permissions: map[string]bool{"crm.plan.view_own": true}}
+	sum, err := svc.MyPlanSummary(ctx, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sum.HasPlan || sum.PlanRate != 1 {
+		t.Fatalf("summary: %+v", sum)
+	}
+	if sum.Today.PlanDays != 1 || sum.Today.PlanAmount != 10000 || sum.Today.FactAmount != 6000 || sum.Today.Remaining != 4000 || sum.Today.From != "2026-11-21" || sum.Today.To != "2026-11-21" {
+		t.Fatalf("today: %+v", sum.Today)
+	}
+	if sum.Month.PlanDays != 3 || sum.Month.PlanAmount != 30000 || sum.Month.FactAmount != 10000 || sum.Month.Remaining != 20000 || sum.Month.To != "2026-11-30" {
+		t.Fatalf("month: %+v", sum.Month)
+	}
+
+	// Сотрудник вне плана (служебная учётка) получает пустую сводку, а не ошибку.
+	office := &platform.AuthContext{UserID: 12, Permissions: map[string]bool{"crm.plan.view_own": true}}
+	if empty, err := svc.MyPlanSummary(ctx, office); err != nil || empty.HasPlan {
+		t.Fatalf("office: %+v %v", empty, err)
 	}
 }

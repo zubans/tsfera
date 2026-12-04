@@ -126,7 +126,7 @@ func (s *stubRepo) DeleteRole(_ context.Context, name string) error {
 	return nil
 }
 func (s *stubRepo) ListPermissions(context.Context) ([]platform.PermissionDef, error) {
-	return nil, nil
+	return []platform.PermissionDef{{Key: "crm.task.view"}, {Key: "crm.certificate.delete"}}, nil
 }
 func (s *stubRepo) CreateSession(_ context.Context, h string, uid int64, _ time.Time) error {
 	s.sessions[h] = uid
@@ -319,6 +319,38 @@ func TestSuperAdminAndRoleProtections(t *testing.T) {
 	}
 	if err := svc.DeleteRole(context.Background(), SuperRoleName); !errors.Is(err, platform.ErrForbidden) {
 		t.Fatalf("deleting superadmin role err = %v, want ErrForbidden", err)
+	}
+}
+
+func TestRoleEditorRules(t *testing.T) {
+	repo := newStubRepo()
+	svc := NewService(repo, time.Hour)
+	ctx := context.Background()
+
+	role, err := svc.SaveRole(ctx, "Старший менеджер", " Менеджер с удалением актов ", []string{"crm.task.view", "crm.certificate.delete", "crm.task.view"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role.Description != "Менеджер с удалением актов" || len(role.Permissions) != 2 {
+		t.Fatalf("повторы прав убираются: %+v", role)
+	}
+	if _, err := svc.SaveRole(ctx, "Менеджер", "", []string{"crm.unknown.view"}); !errors.Is(err, platform.ErrValidation) {
+		t.Fatalf("неизвестное право: %v", err)
+	}
+	if _, err := svc.SaveRole(ctx, "a/b", "", nil); !errors.Is(err, platform.ErrValidation) {
+		t.Fatalf("имя роли идёт в URL: %v", err)
+	}
+
+	repo.roles["Старший менеджер"].UsersCount = 2
+	if err := svc.DeleteRole(ctx, "Старший менеджер"); !errors.Is(err, platform.ErrConflict) {
+		t.Fatalf("роль с сотрудниками не удаляется: %v", err)
+	}
+	repo.roles["Старший менеджер"].UsersCount = 0
+	if err := svc.DeleteRole(ctx, "Старший менеджер"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteRole(ctx, "Старший менеджер"); !errors.Is(err, platform.ErrNotFound) {
+		t.Fatalf("удалённая роль: %v", err)
 	}
 }
 
@@ -585,5 +617,24 @@ func TestAgentTokenAskOnlyAndSpaces(t *testing.T) {
 	}
 	if ac.HasPermission("docs.view") || !ac.HasOwnerPermission("docs.view") {
 		t.Fatalf("expected HasPermission=false and HasOwnerPermission=true for ask_only")
+	}
+}
+
+// Имя роли из пути декодируется и обрезается до проверки «создание или правка».
+func TestRoleNameParamDecodesAndTrims(t *testing.T) {
+	for raw, want := range map[string]string{
+		"/admin/roles/%D0%9C%D0%B5%D0%BD%D0%B5%D0%B4%D0%B6%D0%B5%D1%80%2B%D0%BE%D1%82%D1%87%D1%91%D1%82%D1%8B": "Менеджер+отчёты",
+		"/admin/roles/a%26b":         "a&b",
+		"/admin/roles/%20dispatcher": "dispatcher",
+	} {
+		var got string
+		rt := chi.NewRouter()
+		rt.Put("/admin/roles/{name}", func(_ http.ResponseWriter, r *http.Request) {
+			got, _ = roleNameParam(r)
+		})
+		rt.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, raw, nil))
+		if got != want {
+			t.Fatalf("%s: %q, want %q", raw, got, want)
+		}
 	}
 }

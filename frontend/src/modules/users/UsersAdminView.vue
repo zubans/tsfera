@@ -20,12 +20,15 @@ import {
   NTag,
   NAlert,
   NDivider,
+  NPopconfirm,
+  useMessage,
   type DataTableColumns
 } from 'naive-ui'
 import { requestJSON, ApiError } from '@/shared/api/http'
 import { formatDateTime } from '@/shared/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import CrmCatalogsPanel from '@/modules/crm/CrmCatalogsPanel.vue'
+import RoleEditorModal from './RoleEditorModal.vue'
 import type {
   User,
   Role,
@@ -115,8 +118,18 @@ async function copyText(text: string, label: string) {
   }
 }
 
+const message = useMessage()
 const roleModalOpen = ref(false)
-const roleForm = ref({ name: '', description: '', permissions: [] as string[] })
+const roleEditorMode = ref<'create' | 'clone' | 'edit'>('edit')
+const roleEditorRole = ref<Role | null>(null)
+const roleSearch = ref('')
+const roleNames = computed(() => roles.value.map((r) => r.name))
+const permTitles = computed(() => new Map(perms.value.map((p) => [p.key, p.description])))
+const visibleRoles = computed(() => {
+  const q = roleSearch.value.trim().toLowerCase()
+  if (!q) return roles.value
+  return roles.value.filter((r) => r.name.toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q))
+})
 
 const workClothesOptions = computed(() =>
   inventoryItems.value
@@ -311,18 +324,35 @@ async function deleteToken(id: number) {
   await loadAll()
 }
 
-function openRole(r: Role) {
-  roleForm.value = { name: r.name, description: r.description, permissions: [...(r.permissions || [])] }
+function openRoleEditor(mode: 'create' | 'clone' | 'edit', r: Role | null = null) {
+  roleEditorMode.value = mode
+  roleEditorRole.value = r
   roleModalOpen.value = true
 }
 
-async function saveRole() {
-  await requestJSON(`/api/v1/admin/roles/${encodeURIComponent(roleForm.value.name)}`, {
-    method: 'PUT',
-    body: JSON.stringify(roleForm.value)
-  })
-  roleModalOpen.value = false
+async function onRoleSaved(name: string) {
+  message.success(`Роль «${name}» сохранена`)
   await loadAll()
+}
+
+async function deleteRole(r: Role) {
+  try {
+    await requestJSON(`/api/v1/admin/roles/${encodeURIComponent(r.name)}`, { method: 'DELETE' })
+    message.success(`Роль «${r.name}» удалена`)
+    await loadAll()
+  } catch (err) {
+    message.error(err instanceof ApiError ? err.message : 'Не удалось удалить роль')
+  }
+}
+
+function canDeleteRole(r: Role): boolean {
+  return auth.hasPerm('admin.role.delete') && r.name !== 'superadmin' && !r.is_system
+}
+
+// Первые права роли русскими названиями — чтобы по карточке было понятно, что умеет роль.
+function rolePreview(r: Role): string {
+  const titles = (r.permissions || []).map((k) => permTitles.value.get(k) || k)
+  return titles.length > 3 ? `${titles.slice(0, 3).join(', ')} и ещё ${titles.length - 3}` : titles.join(', ')
 }
 
 const userColumns: DataTableColumns<User> = [
@@ -391,14 +421,47 @@ const userColumns: DataTableColumns<User> = [
 
       <NTabPane name="roles" tab="Роли и разрешения RBAC">
         <NSpace vertical>
-          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px">
-            <div v-for="r in roles" :key="r.name" style="background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px">
-              <div style="display: flex; justify-content: space-between; align-items: center">
+          <NSpace align="center" justify="space-between">
+            <NInput v-model:value="roleSearch" clearable size="small" placeholder="Поиск роли" style="width: 260px" />
+            <NButton v-if="auth.hasPerm('admin.role.create')" type="primary" size="small" data-test="role-create" @click="openRoleEditor('create')">
+              + Новая роль
+            </NButton>
+          </NSpace>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px">
+            <div v-for="r in visibleRoles" :key="r.name" class="role-card" data-test="role-card">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
                 <strong>{{ r.name }}</strong>
-                <NTag v-if="r.name === 'superadmin'" type="error" size="small">Защищена</NTag>
-                <NButton v-else size="tiny" @click="openRole(r)">Права ({{ r.permissions?.length || 0 }})</NButton>
+                <NSpace :size="4">
+                  <NTag v-if="r.name === 'superadmin'" type="error" size="small">Защищена</NTag>
+                  <NTag v-else-if="r.is_system" size="small">Системная</NTag>
+                  <NTag size="small" type="info">Сотрудников: {{ r.users_count ?? 0 }}</NTag>
+                </NSpace>
               </div>
               <div style="font-size: 12px; color: #64748b; margin-top: 4px">{{ r.description }}</div>
+              <div v-if="r.name !== 'superadmin'" style="font-size: 12px; color: #334155; margin-top: 6px">
+                Прав: {{ r.permissions?.length || 0 }}<template v-if="r.permissions?.length"> — {{ rolePreview(r) }}</template>
+              </div>
+              <NSpace :size="6" style="margin-top: 10px">
+                <NButton
+                  v-if="r.name !== 'superadmin' && auth.hasPerm('admin.role.update')"
+                  size="tiny"
+                  @click="openRoleEditor('edit', r)"
+                >
+                  Изменить
+                </NButton>
+                <NButton v-if="auth.hasPerm('admin.role.create')" size="tiny" secondary @click="openRoleEditor('clone', r)">
+                  Клонировать
+                </NButton>
+                <NPopconfirm v-if="canDeleteRole(r)" positive-text="Удалить" negative-text="Отмена" @positive-click="deleteRole(r)">
+                  <template #trigger>
+                    <NButton size="tiny" type="error" secondary :disabled="(r.users_count ?? 0) > 0">Удалить</NButton>
+                  </template>
+                  Удалить роль «{{ r.name }}»?
+                </NPopconfirm>
+              </NSpace>
+              <div v-if="canDeleteRole(r) && (r.users_count ?? 0) > 0" style="font-size: 11px; color: #94a3b8; margin-top: 4px">
+                Удалить можно после снятия роли со всех сотрудников
+              </div>
             </div>
           </div>
         </NSpace>
@@ -632,21 +695,22 @@ const userColumns: DataTableColumns<User> = [
       </NForm>
     </NModal>
 
-    <NModal v-model:show="roleModalOpen" preset="card" :title="`Права роли: ${roleForm.name}`" style="width: 680px">
-      <NForm>
-        <NFormItem label="Описание"><NInput v-model:value="roleForm.description" /></NFormItem>
-        <NFormItem label="Разрешения">
-          <NCheckboxGroup v-model:value="roleForm.permissions">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 360px; overflow: auto">
-              <NCheckbox v-for="p in perms" :key="p.key" :value="p.key" :label="`${p.key} — ${p.description}`" />
-            </div>
-          </NCheckboxGroup>
-        </NFormItem>
-        <NSpace justify="end">
-          <NButton @click="roleModalOpen = false">Отмена</NButton>
-          <NButton type="primary" @click="saveRole">Сохранить роль</NButton>
-        </NSpace>
-      </NForm>
-    </NModal>
+    <RoleEditorModal
+      v-model:show="roleModalOpen"
+      :mode="roleEditorMode"
+      :role="roleEditorRole"
+      :perms="perms"
+      :existing-names="roleNames"
+      @saved="onRoleSaved"
+    />
   </NSpace>
 </template>
+
+<style scoped>
+.role-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px;
+}
+</style>

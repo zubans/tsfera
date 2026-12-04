@@ -112,6 +112,8 @@ type AnalyticFilter struct {
 }
 
 type Repository interface {
+	AssignmentRepository
+
 	// Subdivisions & SIP
 	ListSubdivisions(ctx context.Context) ([]Subdivision, error)
 	CreateSubdivision(ctx context.Context, sub *Subdivision) error

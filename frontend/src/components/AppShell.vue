@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, h } from 'vue'
 import SoftPhonePanel from './SoftPhonePanel.vue'
+import AssignmentFormModal from './AssignmentFormModal.vue'
+import AssignmentCardModal from './AssignmentCardModal.vue'
+import MyPlanSummaryCard from './MyPlanSummaryCard.vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
   NLayout,
@@ -23,10 +26,14 @@ import {
   NInput,
   NSpace,
   NAlert,
+  useMessage,
+  useNotification,
   type MenuOption
 } from 'naive-ui'
 import { useAuthStore } from '@/stores/auth'
 import { useRealtimeStore } from '@/stores/realtime'
+import { useAssignmentsStore } from '@/stores/assignments'
+import { priorityMeta } from '@/shared/utils/assignments'
 import { useCrmWebSocket } from '@/shared/composables/useWebSocket'
 import { requestJSON, ApiError } from '@/shared/api/http'
 import { formatPhoneRU, formatDateTime } from '@/shared/utils/format'
@@ -35,11 +42,15 @@ import type {
   Contractor,
   CRMEnums,
   CallRecord,
-  TrafficSource
+  TrafficSource,
+  NotificationItem
 } from '@/shared/types/domain'
 
 const auth = useAuthStore()
 const realtime = useRealtimeStore()
+const assignments = useAssignmentsStore()
+const message = useMessage()
+const notify = useNotification()
 const router = useRouter()
 const route = useRoute()
 
@@ -219,12 +230,83 @@ async function transferIncomingCall() {
   }
 }
 
-const { connected, connect, disconnect } = useCrmWebSocket((ev) => realtime.handleWsEvent(ev))
+const { connected, connect, disconnect } = useCrmWebSocket((ev) => {
+  realtime.handleWsEvent(ev)
+  assignments.handleWsEvent(ev)
+})
+
+const canUseAssignments = computed(() => auth.hasPerm('crm.assignment.view'))
+const canCreateAssignment = computed(() => auth.hasPerm('crm.assignment.create'))
+const canSeeOwnPlan = computed(
+  () => !!auth.user?.is_engineer && ['crm.plan.view_own', 'crm.plan.view', 'crm.plan.manage'].some((p) => auth.hasPerm(p))
+)
 
 onMounted(async () => {
   await realtime.loadInitial()
+  if (canUseAssignments.value) void assignments.refresh(auth.user?.id)
   connect()
 })
+
+// Новая задача или напоминание: всплывающий тост с переходом в мини-карточку.
+watch(
+  () => assignments.alert?.seq,
+  () => {
+    const a = assignments.alert
+    if (!a) return
+    const p = priorityMeta(a.assignment.priority)
+    const n = notify.create({
+      type: a.assignment.priority === 3 ? 'error' : a.kind === 'reminder' ? 'info' : 'warning',
+      title: a.kind === 'reminder' ? `Напоминание: задача №${a.assignment.id}` : `Новая задача №${a.assignment.id}`,
+      content: `${a.assignment.title} · ${p.label}`,
+      meta: a.assignment.created_by_name ? `От: ${a.assignment.created_by_name}` : undefined,
+      duration: a.assignment.priority === 3 ? 0 : 10000,
+      keepAliveOnHover: true,
+      action: () =>
+        h(
+          NButton,
+          {
+            size: 'small',
+            type: 'primary',
+            onClick: () => {
+              assignments.openCard(a.assignment.id)
+              n.destroy()
+            }
+          },
+          { default: () => 'Открыть' }
+        )
+    })
+  }
+)
+
+function openNotification(n: NotificationItem) {
+  void realtime.markRead(n.id)
+  if (n.entity_type === 'assignment' && n.entity_id) {
+    assignments.openCard(n.entity_id)
+  }
+}
+
+function openAssignmentFromList(id: number) {
+  assignments.openCard(id)
+}
+
+function openQuickCreate() {
+  if (!canCreateAssignment.value) {
+    message.warning('Нет права ставить задачи')
+    return
+  }
+  assignments.openForm()
+}
+
+// Alt+N — поставить задачу с любого экрана. Сочетание свободно в браузерах (Ctrl+Shift+K в Firefox открывает консоль);
+// сверяем физическую клавишу, потому что на macOS Alt+N печатает «˜».
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyN' && canCreateAssignment.value) {
+    e.preventDefault()
+    assignments.openForm()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 const menuOptions = computed<MenuOption[]>(() => {
   const opts: MenuOption[] = []
@@ -245,8 +327,11 @@ const menuOptions = computed<MenuOption[]>(() => {
   if (auth.hasPerm('crm.contract.view')) {
     opts.push({ label: 'Договоры ТО', key: '/crm/contracts' })
   }
+  if (auth.hasPerm('crm.assignment.view')) {
+    opts.push({ label: 'Задачник', key: '/crm/assignments' })
+  }
   if (auth.hasPerm('crm.task.view')) {
-    opts.push({ label: 'Задачи', key: '/crm/tasks' })
+    opts.push({ label: 'Задачи обзвона', key: '/crm/tasks' })
   }
   if (auth.hasPerm('crm.call.view')) {
     opts.push({ label: 'Звонки', key: '/crm/calls' })
@@ -386,6 +471,51 @@ async function handleLogout() {
         </div>
 
         <NSpace align="center" :size="12">
+          <NButton v-if="canCreateAssignment" size="small" type="primary" title="Поставить задачу (Alt+N)" @click="openQuickCreate">
+            + Задача
+          </NButton>
+
+          <NPopover v-if="canUseAssignments" trigger="click" placement="bottom-end" style="width: 380px">
+            <template #trigger>
+              <NBadge :value="assignments.counts.active" :max="99" :type="assignments.counts.urgent > 0 ? 'error' : 'info'">
+                <NButton size="small" secondary :type="assignments.counts.urgent > 0 ? 'error' : 'default'" data-test="my-assignments">
+                  Мои задачи<template v-if="assignments.counts.urgent"> · срочных {{ assignments.counts.urgent }}</template>
+                </NButton>
+              </NBadge>
+            </template>
+            <div style="max-height: 380px; overflow: auto">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+                <strong>Мои задачи</strong>
+                <NButton text size="tiny" type="primary" @click="router.push('/crm/assignments')">Журнал</NButton>
+              </div>
+              <NList v-if="assignments.myActive.length" size="small" bordered hoverable clickable>
+                <NListItem
+                  v-for="a in assignments.myActive"
+                  :key="a.id"
+                  :style="{ borderLeft: `3px solid ${priorityMeta(a.priority).color}`, cursor: 'pointer' }"
+                  @click="openAssignmentFromList(a.id)"
+                >
+                  <div>
+                    <div style="font-weight: 600">№{{ a.id }} · {{ a.title }}</div>
+                    <div style="font-size: 12px; color: #64748b">
+                      {{ a.status === 2 ? 'В работе' : 'Запланирована' }}
+                      <template v-if="a.deadline"> · до {{ formatDateTime(a.deadline) }}</template>
+                      <span v-if="a.overdue" style="color: #dc2626"> · просрочена</span>
+                    </div>
+                  </div>
+                </NListItem>
+              </NList>
+              <div v-else style="color: #64748b; font-size: 13px">Активных задач нет</div>
+            </div>
+          </NPopover>
+
+          <NPopover v-if="canSeeOwnPlan" trigger="click" placement="bottom-end" style="width: 360px">
+            <template #trigger>
+              <NButton size="small" secondary>Мой план</NButton>
+            </template>
+            <MyPlanSummaryCard compact />
+          </NPopover>
+
           <NPopover trigger="click" placement="bottom-end" style="width: 360px">
             <template #trigger>
               <NBadge :value="realtime.missCallsCount" :max="99">
@@ -460,7 +590,7 @@ async function handleLogout() {
                   v-for="n in realtime.notifications"
                   :key="n.id"
                   :style="{ opacity: n.is_read ? 0.6 : 1, cursor: 'pointer' }"
-                  @click="realtime.markRead(n.id)"
+                  @click="openNotification(n)"
                 >
                   <div>
                     <div style="font-weight: 600">{{ n.title }}</div>
@@ -563,6 +693,8 @@ async function handleLogout() {
   </NModal>
 
   <SoftPhonePanel v-model:show="sipPanelOpen" />
+  <AssignmentFormModal />
+  <AssignmentCardModal />
 
   <NModal v-model:show="callCardOpen" preset="card" title="Карточка звонка МТС ВАТС" style="width: 520px">
     <template v-if="realtime.incomingCall">

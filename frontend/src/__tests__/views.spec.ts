@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
-import { NSelect } from 'naive-ui'
+import { NMessageProvider, NSelect } from 'naive-ui'
+import { h } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRealtimeStore } from '@/stores/realtime'
 import CalendarView from '@/modules/crm/CalendarView.vue'
@@ -497,7 +498,7 @@ describe('Core UI Views integration specs', () => {
     await flushPromises()
     expect(completeCalled).toBe(true)
 
-    const usersWrapper = mount(UsersAdminView, { global: { plugins: [router] } })
+    const usersWrapper = mount(() => h(NMessageProvider, () => h(UsersAdminView)), { global: { plugins: [router] } })
     await flushPromises()
     expect(usersWrapper.text()).toContain('Справочник оснащения')
   })

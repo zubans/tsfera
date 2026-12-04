@@ -46,6 +46,7 @@ type memRepo struct {
 	settings          map[string]json.RawMessage
 	timesheet         []TimesheetEntry
 	dailyPlans        []DailyPlan
+	assignments       map[int64]*Assignment
 }
 
 func newMemRepo() *memRepo {
@@ -71,6 +72,7 @@ func newMemRepo() *memRepo {
 		banners:           map[int64]*Banner{},
 		appSettings:       map[string]*AppSetting{},
 		settings:          map[string]json.RawMessage{},
+		assignments:       map[int64]*Assignment{},
 	}
 }
 
