@@ -289,6 +289,16 @@ type Repository interface {
 	ListDailyPlans(ctx context.Context) ([]DailyPlan, error)
 	SaveDailyPlan(ctx context.Context, p *DailyPlan) error
 	DeleteDailyPlan(ctx context.Context, id int64) error
+	ListCertificatePayrollStats(ctx context.Context, from, to time.Time) ([]CertificatePayrollStat, error)
+}
+
+// CertificatePayrollStat — строка выработки инженера по акту для заполнения Excel-ведомости.
+type CertificatePayrollStat struct {
+	EngineerID    int64
+	SubdivisionID int64
+	WorkDate      time.Time
+	PaidAmount    float64
+	IsDuty        bool
 }
 
 // TimesheetFilter отбирает записи табеля, пересекающие интервал [From, To).

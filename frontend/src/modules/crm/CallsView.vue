@@ -21,7 +21,7 @@ import {
   type DataTableColumns
 } from 'naive-ui'
 import { requestJSON, ApiError } from '@/shared/api/http'
-import { downloadFile } from '@/shared/utils/download'
+import { downloadFile } from '@/shared/api/download'
 import {
   formatDateRangeParam,
   formatDateTime,

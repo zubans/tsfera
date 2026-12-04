@@ -1,7 +1,11 @@
 package crm
 
 import (
+	"io"
+	"mime/multipart"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,6 +28,7 @@ func (h *Handler) mountSchedule(cr chi.Router) {
 	cr.With(platform.RequirePermission("crm.plan.manage")).Delete("/daily-plans/{id}", h.deleteDailyPlan)
 	cr.With(platform.RequirePermission("crm.plan.manage")).Put("/daily-plans/rates", h.saveEngineerPlanRate)
 	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.plan.view_own")).Get("/reports/plan-fact", h.planFactReport)
+	cr.With(platform.RequireAnyPermission("crm.plan.view", "crm.plan.manage", "crm.report.view")).Post("/reports/payroll-xlsx", h.fillPayrollXLSX)
 }
 
 // parsePeriod разбирает даты from/to («ГГГГ-ММ-ДД», to включительно) в полуоткрытый интервал по Москве.
@@ -254,4 +259,49 @@ func (h *Handler) planFactReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	platform.WriteJSON(w, http.StatusOK, rep)
+}
+
+// maxPayrollTemplateBytes — предельный размер загружаемого шаблона ведомости.
+const maxPayrollTemplateBytes = 15 << 20
+
+func (h *Handler) fillPayrollXLSX(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	// Запас на служебные поля multipart сверх размера самого файла.
+	r.Body = http.MaxBytesReader(w, r.Body, maxPayrollTemplateBytes+(1<<20))
+	if err := r.ParseMultipartForm(maxPayrollTemplateBytes); err != nil {
+		platform.WriteError(w, h.logger, platform.NewValidation("Не удалось прочитать загруженный файл (до 15 МБ)", nil))
+		return
+	}
+	f, header, err := r.FormFile("file")
+	if err != nil {
+		platform.WriteError(w, h.logger, platform.NewValidation("Прикрепите шаблон .xlsx в поле file", nil))
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	monthStr := strings.TrimSpace(r.FormValue("month"))
+	out, err := h.svc.FillPayrollXLSX(r.Context(), ac, raw, monthStr)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	writeExportPayload(w, filledPayrollFilename(header), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", out)
+}
+
+// filledPayrollFilename строит имя результата «<имя шаблона>_filled.xlsx» без путей клиента.
+func filledPayrollFilename(header *multipart.FileHeader) string {
+	const fallback = "payroll-filled.xlsx"
+	if header == nil {
+		return fallback
+	}
+	base := path.Base(strings.ReplaceAll(header.Filename, `\`, "/"))
+	ext := path.Ext(base)
+	if !strings.EqualFold(ext, ".xlsx") || len(base) == len(ext) {
+		return fallback
+	}
+	return strings.TrimSuffix(base, ext) + "_filled.xlsx"
 }

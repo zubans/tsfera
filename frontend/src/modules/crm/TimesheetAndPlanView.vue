@@ -19,6 +19,7 @@ import {
   useMessage
 } from 'naive-ui'
 import { ApiError, requestJSON } from '@/shared/api/http'
+import { downloadPostedFile } from '@/shared/api/download'
 import { formatMoneyRUB } from '@/shared/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import type { DailyPlan, PlanFactReport, Subdivision, TimesheetEntry, TimesheetKind, UserBrief } from '@/shared/types/domain'
@@ -336,6 +337,35 @@ async function setPlanRate(userId: number, rate: number) {
   }
 }
 
+const payrollInputRef = ref<HTMLInputElement | null>(null)
+const fillingPayroll = ref(false)
+
+function pickPayrollTemplate() {
+  payrollInputRef.value?.click()
+}
+
+async function onPayrollTemplateSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  fillingPayroll.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const d = monthStart.value
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    fd.append('month', ym)
+    const base = file.name.replace(/\.xlsx$/i, '')
+    await downloadPostedFile('/api/v1/crm/reports/payroll-xlsx', fd, `${base}_filled.xlsx`)
+    message.success('Ведомость заполнена и скачана')
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : 'Не удалось заполнить ведомость')
+  } finally {
+    fillingPayroll.value = false
+  }
+}
+
 async function deletePlan(id: number) {
   await requestJSON(`/api/v1/crm/daily-plans/${id}`, { method: 'DELETE' })
   await loadPlanFact()
@@ -410,6 +440,12 @@ onMounted(async () => {
         />
       </NSpace>
       <NButton v-if="tab === 'timesheet' && canManageTimesheet" type="primary" @click="openGenerate">Заполнить по графику</NButton>
+      <template v-else-if="tab === 'plan' && canViewPlan">
+        <input ref="payrollInputRef" type="file" accept=".xlsx" style="display: none" @change="onPayrollTemplateSelected" />
+        <NButton type="primary" secondary :loading="fillingPayroll" @click="pickPayrollTemplate">
+          Заполнить Excel-ведомость
+        </NButton>
+      </template>
     </div>
 
     <NAlert v-if="errorMsg" type="error" closable @close="errorMsg = ''">{{ errorMsg }}</NAlert>

@@ -4,10 +4,22 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"math"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zubans/tsfera/backend/pkg/platform"
 )
+
+var officePlaceholderRe = regexp.MustCompile(`(?i)(^|\s)(офис|запасной|тестов|командирован|ремонт плат)`)
+
+func isOfficePlaceholderAccount(name string, userID int64, serviceIDs []int64) bool {
+	if slices.Contains(serviceIDs, userID) {
+		return true
+	}
+	return officePlaceholderRe.MatchString(name)
+}
 
 // RenderContractPrintHTML формирует печатную HTML-форму договора ТО (аналог maintenance-contract/print.php).
 func (s *Service) RenderContractPrintHTML(ctx context.Context, auth *platform.AuthContext, id int64) (string, error) {
@@ -413,9 +425,9 @@ func (s *Service) ExportAnalytics(ctx context.Context, f AnalyticFilter, format 
 	return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "analytics.xlsx", data, err
 }
 
-// ExportContractorsReport генерирует CSV или XLSX отчёта по контрагентам.
-func (s *Service) ExportContractorsReport(ctx context.Context, f ReportFilter, format string) (string, string, []byte, error) {
-	rowsData, err := s.repo.ContractorsReport(ctx, f)
+// ExportContractorsReport генерирует CSV или XLSX отчёта по контрагентам с учётом прав доступа к подразделениям.
+func (s *Service) ExportContractorsReport(ctx context.Context, auth *platform.AuthContext, f ReportFilter, format string) (string, string, []byte, error) {
+	rowsData, err := s.ContractorsReport(ctx, auth, f)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -440,4 +452,170 @@ func (s *Service) ExportContractorsReport(ctx context.Context, f ReportFilter, f
 	}
 	data, err := BuildXLSX("Отчёт по контрагентам", headers, rows)
 	return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "contractors-report.xlsx", data, err
+}
+
+// ExportEngineersReport генерирует XLSX или CSV расширенного отчёта по инженерам с учётом прав и фильтра служебных учёток.
+func (s *Service) ExportEngineersReport(ctx context.Context, auth *platform.AuthContext, f ReportFilter, format string, hideOffice bool) (string, string, []byte, error) {
+	rowsData, err := s.EngineersReport(ctx, auth, f)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if hideOffice {
+		serviceIDs := s.calendarLoadSettings(ctx).ServiceUserIDs
+		rowsData = slices.DeleteFunc(rowsData, func(r EngineerReportRow) bool {
+			return isOfficePlaceholderAccount(r.EngineerName, r.EngineerID, serviceIDs)
+		})
+	}
+	headers := []string{"Инженер", "Актов", "Нулевых", "Доля 0 ₽ (%)", "ТО/рем. актов", "Сумма ТО/рем.", "План", "Факт"}
+	var totalCerts, totalZero, totalTypeCerts int
+	var totalTypeSum, totalPlan, totalFact float64
+	for _, r := range rowsData {
+		totalCerts += r.CertificatesCount
+		totalZero += r.ZeroSumCount
+		totalTypeCerts += r.TypeJobCertCount
+		totalTypeSum += r.TypeJobFactSum
+		totalPlan += r.PlannedSum
+		totalFact += r.FactSum
+	}
+	totalZeroPct := 0.0
+	if totalCerts > 0 {
+		totalZeroPct = math.Round(float64(totalZero)/float64(totalCerts)*1000) / 10
+	}
+	if strings.EqualFold(format, "csv") {
+		rows := make([][]string, 0, len(rowsData)+1)
+		for _, r := range rowsData {
+			rows = append(rows, []string{
+				r.EngineerName,
+				fmt.Sprint(r.CertificatesCount),
+				fmt.Sprint(r.ZeroSumCount),
+				fmt.Sprintf("%.1f", r.ZeroPercent),
+				fmt.Sprint(r.TypeJobCertCount),
+				fmt.Sprintf("%.2f", r.TypeJobFactSum),
+				fmt.Sprintf("%.2f", r.PlannedSum),
+				fmt.Sprintf("%.2f", r.FactSum),
+			})
+		}
+		if len(rowsData) > 0 {
+			rows = append(rows, []string{
+				fmt.Sprintf("Итого (%d)", len(rowsData)),
+				fmt.Sprint(totalCerts),
+				fmt.Sprint(totalZero),
+				fmt.Sprintf("%.1f", totalZeroPct),
+				fmt.Sprint(totalTypeCerts),
+				fmt.Sprintf("%.2f", totalTypeSum),
+				fmt.Sprintf("%.2f", totalPlan),
+				fmt.Sprintf("%.2f", totalFact),
+			})
+		}
+		data, err := BuildCSV(headers, rows)
+		return "text/csv; charset=utf-8", "engineers-report.csv", data, err
+	}
+	rows := make([][]any, 0, len(rowsData)+1)
+	for _, r := range rowsData {
+		rows = append(rows, []any{
+			r.EngineerName,
+			r.CertificatesCount,
+			r.ZeroSumCount,
+			math.Round(r.ZeroPercent*10) / 10,
+			r.TypeJobCertCount,
+			math.Round(r.TypeJobFactSum*100) / 100,
+			math.Round(r.PlannedSum*100) / 100,
+			math.Round(r.FactSum*100) / 100,
+		})
+	}
+	if len(rowsData) > 0 {
+		rows = append(rows, []any{
+			fmt.Sprintf("Итого (%d)", len(rowsData)),
+			totalCerts,
+			totalZero,
+			totalZeroPct,
+			totalTypeCerts,
+			math.Round(totalTypeSum*100) / 100,
+			math.Round(totalPlan*100) / 100,
+			math.Round(totalFact*100) / 100,
+		})
+	}
+	data, err := BuildXLSX("Отчёт по инженерам", headers, rows)
+	return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "engineers-report.xlsx", data, err
+}
+
+// ExportAmountActsReport генерирует XLSX или CSV отчёта по выручке актов и договоров с учётом прав и фильтра служебных учёток.
+func (s *Service) ExportAmountActsReport(ctx context.Context, auth *platform.AuthContext, f ReportFilter, format string, hideOffice bool) (string, string, []byte, error) {
+	rowsData, err := s.AmountActsReportFiltered(ctx, auth, f)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if hideOffice {
+		serviceIDs := s.calendarLoadSettings(ctx).ServiceUserIDs
+		rowsData = slices.DeleteFunc(rowsData, func(r AmountActsReportRow) bool {
+			return isOfficePlaceholderAccount(r.EngineerName, r.EngineerID, serviceIDs)
+		})
+	}
+	headers := []string{"Инженер", "Филиал", "Актов", "План. сумма", "Начислено", "Оплачено", "Долг", "По договорам"}
+	var totalCerts int
+	var totalPlan, totalAmount, totalPaid, totalDebt, totalContracts float64
+	for _, r := range rowsData {
+		totalCerts += r.CertificatesCount
+		totalPlan += r.PlannedSumTotal
+		totalAmount += r.TotalAmount
+		totalPaid += r.PaidAmount
+		totalDebt += r.DebtAmount
+		totalContracts += r.ContractsAmount
+	}
+	if strings.EqualFold(format, "csv") {
+		rows := make([][]string, 0, len(rowsData)+1)
+		for _, r := range rowsData {
+			rows = append(rows, []string{
+				r.EngineerName,
+				r.SubdivisionName,
+				fmt.Sprint(r.CertificatesCount),
+				fmt.Sprintf("%.2f", r.PlannedSumTotal),
+				fmt.Sprintf("%.2f", r.TotalAmount),
+				fmt.Sprintf("%.2f", r.PaidAmount),
+				fmt.Sprintf("%.2f", r.DebtAmount),
+				fmt.Sprintf("%.2f", r.ContractsAmount),
+			})
+		}
+		if len(rowsData) > 0 {
+			rows = append(rows, []string{
+				fmt.Sprintf("Итого (%d)", len(rowsData)),
+				"",
+				fmt.Sprint(totalCerts),
+				fmt.Sprintf("%.2f", totalPlan),
+				fmt.Sprintf("%.2f", totalAmount),
+				fmt.Sprintf("%.2f", totalPaid),
+				fmt.Sprintf("%.2f", totalDebt),
+				fmt.Sprintf("%.2f", totalContracts),
+			})
+		}
+		data, err := BuildCSV(headers, rows)
+		return "text/csv; charset=utf-8", "amount-acts-report.csv", data, err
+	}
+	rows := make([][]any, 0, len(rowsData)+1)
+	for _, r := range rowsData {
+		rows = append(rows, []any{
+			r.EngineerName,
+			r.SubdivisionName,
+			r.CertificatesCount,
+			math.Round(r.PlannedSumTotal*100) / 100,
+			math.Round(r.TotalAmount*100) / 100,
+			math.Round(r.PaidAmount*100) / 100,
+			math.Round(r.DebtAmount*100) / 100,
+			math.Round(r.ContractsAmount*100) / 100,
+		})
+	}
+	if len(rowsData) > 0 {
+		rows = append(rows, []any{
+			fmt.Sprintf("Итого (%d)", len(rowsData)),
+			"",
+			totalCerts,
+			math.Round(totalPlan*100) / 100,
+			math.Round(totalAmount*100) / 100,
+			math.Round(totalPaid*100) / 100,
+			math.Round(totalDebt*100) / 100,
+			math.Round(totalContracts*100) / 100,
+		})
+	}
+	data, err := BuildXLSX("Выручка по актам", headers, rows)
+	return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "amount-acts-report.xlsx", data, err
 }

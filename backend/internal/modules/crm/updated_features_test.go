@@ -1094,6 +1094,16 @@ func TestCallsMissPoolAnalyticsBannersCloudPaymentsDaDataAndXLSX(t *testing.T) {
 	if err != nil || len(zr.File) < 5 {
 		t.Fatalf("expected valid OOXML xlsx zip archive, err=%v files=%d", err, len(zr.File))
 	}
+
+	engReq := httptest.NewRequest(http.MethodGet, "/api/v1/crm/reports/engineers/export?format=xlsx&hide_office=true", nil)
+	engRec := httptest.NewRecorder()
+	r.ServeHTTP(engRec, engReq)
+	if engRec.Code != http.StatusOK || !strings.Contains(engRec.Header().Get("Content-Type"), "spreadsheetml.sheet") {
+		t.Fatalf("expected engineers xlsx download 200, got %d ct=%s", engRec.Code, engRec.Header().Get("Content-Type"))
+	}
+	if _, err := zip.NewReader(bytes.NewReader(engRec.Body.Bytes()), int64(engRec.Body.Len())); err != nil {
+		t.Fatalf("expected valid engineers xlsx archive, err=%v", err)
+	}
 }
 
 type mockTranscriber struct {

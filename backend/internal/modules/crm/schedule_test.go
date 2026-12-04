@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,59 @@ func (m *memRepo) DeleteDailyPlan(_ context.Context, id int64) error {
 	defer m.mu.Unlock()
 	m.dailyPlans = slices.DeleteFunc(m.dailyPlans, func(p DailyPlan) bool { return p.ID == id })
 	return nil
+}
+
+func (m *memRepo) ListCertificatePayrollStats(_ context.Context, from, to time.Time) ([]CertificatePayrollStat, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []CertificatePayrollStat
+	for _, c := range m.certs {
+		if c.Deleted || c.WorkDate.Before(from) || !c.WorkDate.Before(to) {
+			continue
+		}
+		var subID int64
+		if c.ApplicationID != nil {
+			if a := m.apps[*c.ApplicationID]; a != nil && a.SubdivisionID != nil {
+				subID = *a.SubdivisionID
+			}
+		}
+		if subID == 0 {
+			if ct := m.contractors[c.ContractorID]; ct != nil && ct.SubdivisionID != nil {
+				subID = *ct.SubdivisionID
+			}
+		}
+		isDuty := false
+		for _, wt := range c.WorkTypes {
+			if strings.Contains(strings.ToLower(wt), "дежур") {
+				isDuty = true
+				break
+			}
+		}
+		if len(c.Executors) > 0 {
+			for _, ex := range c.Executors {
+				paid := 0.0
+				if c.TotalAmount > 0 {
+					paid = c.PaidAmount * (ex.Sum / c.TotalAmount)
+				}
+				out = append(out, CertificatePayrollStat{
+					EngineerID:    ex.UserID,
+					SubdivisionID: subID,
+					WorkDate:      c.WorkDate,
+					PaidAmount:    paid,
+					IsDuty:        isDuty,
+				})
+			}
+		} else {
+			out = append(out, CertificatePayrollStat{
+				EngineerID:    c.EngineerID,
+				SubdivisionID: subID,
+				WorkDate:      c.WorkDate,
+				PaidAmount:    c.PaidAmount,
+				IsDuty:        isDuty,
+			})
+		}
+	}
+	return out, nil
 }
 
 // --- Чистая логика ---

@@ -163,6 +163,7 @@ func (h *Handler) Mount(r chi.Router) {
 
 			// Отчёты, аудит, уведомления, пользовательские настройки, справочные списки
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.sum_executor.view")).Get("/reports/amount-acts", h.amountActsReport)
+			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.sum_executor.view")).Get("/reports/amount-acts/export", h.exportAmountActsReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.expired_tasks.view")).Get("/reports/expired-tasks", h.expiredTasksReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.sum_subdivision.view")).Get("/reports/sum-by-subdivision", h.subdivisionSumsReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.amount_spare_parts.view")).Get("/reports/amount-spare-parts", h.amountSparePartsReport)
@@ -170,6 +171,7 @@ func (h *Handler) Mount(r chi.Router) {
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.contractors.view")).Get("/reports/contractors", h.contractorsReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.contractors.view")).Get("/reports/contractors/export", h.exportContractorsReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.engineers.view")).Get("/reports/engineers", h.engineersReport)
+			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.engineers.view")).Get("/reports/engineers/export", h.exportEngineersReport)
 			cr.With(platform.RequireAnyPermission("crm.report.view", "crm.report.traffic_sources.view")).Get("/reports/traffic-sources", h.trafficSourcesReport)
 			cr.Get("/change-logs/{entityType}/{id}", h.listChangeLogs)
 			cr.Get("/notifications", h.listNotifications)

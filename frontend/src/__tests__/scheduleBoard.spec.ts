@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import EngineerScheduleBoard from '@/modules/crm/EngineerScheduleBoard.vue'
-import type { CalendarEvent, CalendarLoad, EngineerDayLoad } from '@/shared/types/domain'
+import EngineerWeekGrid from '@/modules/crm/EngineerWeekGrid.vue'
+import type { CalendarEvent, CalendarLoad, EngineerDayLoad, UserBrief } from '@/shared/types/domain'
 
 function at(h: number, m = 0): string {
   return new Date(2026, 10, 21, h, m).toISOString()
@@ -120,5 +121,55 @@ describe('EngineerScheduleBoard', () => {
     })
     expect(wrapper.findAll('.col-head')).toHaveLength(1)
     expect(wrapper.find('.col-head').text()).toContain('Сидоров')
+  })
+})
+
+describe('EngineerWeekGrid', () => {
+  const days = Array.from({ length: 7 }, (_, i) => new Date(2026, 10, 16 + i))
+  const weekEngineers: UserBrief[] = [
+    { id: 1, username: 'petrov', full_name: 'Петров А. В.', is_engineer: true, is_dispatcher: false, active: true, color: '#16a34a' },
+    { id: 2, username: 'sidorov', full_name: 'Сидоров И. П.', is_engineer: true, is_dispatcher: false, active: true, color: '#2563eb' }
+  ]
+
+  it('отрисовывает недельные сетки инженеров, включая соисполнителей и заявки до полуночи', () => {
+    const lateMidnightEvent: CalendarEvent = {
+      ...event,
+      id: 117094,
+      start: at(20),
+      end: at(24),
+      executor_ids: []
+    }
+    const wrapper = mount(EngineerWeekGrid, {
+      props: {
+        engineers: weekEngineers,
+        days,
+        events: [event, lateMidnightEvent],
+        canCreate: true,
+        canUpdate: true
+      }
+    })
+    expect(wrapper.findAll('.eng-week-card')).toHaveLength(2)
+    // Основной инженер видит обе заявки, соисполнитель — одну со стилем secondary.
+    expect(wrapper.findAll('.week-ev')).toHaveLength(3)
+    expect(wrapper.findAll('.week-ev.secondary')).toHaveLength(1)
+  })
+
+  it('клик по ячейке дня создаёт заявку на выбранного инженера и дату', async () => {
+    const wrapper = mount(EngineerWeekGrid, {
+      props: {
+        engineers: [weekEngineers[0]],
+        days,
+        events: [],
+        canCreate: true,
+        canUpdate: true
+      }
+    })
+    const wedCol = wrapper.findAll('.day-col')[2]
+    await wedCol.trigger('click')
+    const created = wrapper.emitted('create')?.[0]?.[0] as { engineerId: number; start: Date; end: Date }
+    expect(created.engineerId).toBe(1)
+    expect(created.start.getDate()).toBe(18)
+    expect(created.start.getHours()).toBe(8)
+    expect(created.end.getHours()).toBe(9)
   })
 })

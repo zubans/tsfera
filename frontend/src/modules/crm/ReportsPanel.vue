@@ -17,7 +17,7 @@ import {
   type DataTableCreateSummary
 } from 'naive-ui'
 import { requestJSON, ApiError } from '@/shared/api/http'
-import { downloadFile } from '@/shared/utils/download'
+import { downloadFile } from '@/shared/api/download'
 import { formatDateRangeParam, formatDateTime, formatMoneyRUB } from '@/shared/utils/format'
 import { exportRowsToCsv, isOfficePlaceholderName, taskTypeLabel } from './crmLabels'
 import type {
@@ -115,14 +115,18 @@ const visibleEngineerRows = computed(() =>
     : engineerRows.value
 )
 
-function buildQueryString(): string {
+function buildReportParams(): URLSearchParams {
   const params = new URLSearchParams()
   const rangeStr = formatDateRangeParam(dateRange.value)
   if (rangeStr) params.set('range', rangeStr)
   if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
   if (userIds.value.length) params.set('user_ids', userIds.value.join(','))
   if (paymentMethods.value.length) params.set('payment_methods', paymentMethods.value.join(','))
-  const qs = params.toString()
+  return params
+}
+
+function buildQueryString(): string {
+  const qs = buildReportParams().toString()
   return qs ? `?${qs}` : ''
 }
 
@@ -188,22 +192,30 @@ async function loadActiveReport() {
   }
 }
 
-async function exportContractors(format: 'xlsx' | 'csv') {
-  const params = new URLSearchParams()
-  const rangeStr = formatDateRangeParam(dateRange.value)
-  if (rangeStr) params.set('range', rangeStr)
-  if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
-  if (userIds.value.length) params.set('user_ids', userIds.value.join(','))
-  if (paymentMethods.value.length) params.set('payment_methods', paymentMethods.value.join(','))
+async function exportServerReport(path: string, filenameBase: string, format: 'xlsx' | 'csv', includeHideOffice = false) {
+  const params = buildReportParams()
+  if (includeHideOffice && hideOfficeAccounts.value) params.set('hide_office', 'true')
   params.set('format', format)
   try {
     await downloadFile(
-      `/api/v1/crm/reports/contractors/export?${params.toString()}`,
-      `contractors-report.${format}`
+      `/api/v1/crm/reports/${path}/export?${params.toString()}`,
+      `${filenameBase}-${new Date().toISOString().slice(0, 10)}.${format}`
     )
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Не удалось выгрузить отчёт'
   }
+}
+
+async function exportContractors(format: 'xlsx' | 'csv') {
+  await exportServerReport('contractors', 'contractors-report', format)
+}
+
+async function exportEngineersXlsx() {
+  await exportServerReport('engineers', 'engineers-report', 'xlsx', true)
+}
+
+async function exportActsXlsx() {
+  await exportServerReport('amount-acts', 'amount-acts-report', 'xlsx', true)
 }
 
 function exportActsCsv() {
@@ -470,6 +482,7 @@ onMounted(() => {
             <NSwitch v-model:value="hideOfficeAccounts" size="small" />
             <span class="switch-label">Скрыть офисные учётки</span>
           </NSpace>
+          <NButton size="small" secondary @click="exportActsXlsx">Экспорт XLSX</NButton>
           <NButton size="small" secondary @click="exportActsCsv">Экспорт CSV</NButton>
         </NSpace>
       </template>
@@ -511,6 +524,7 @@ onMounted(() => {
             <NSwitch v-model:value="hideOfficeAccounts" size="small" />
             <span class="switch-label">Скрыть офисные учётки</span>
           </NSpace>
+          <NButton size="small" secondary @click="exportEngineersXlsx">Экспорт XLSX</NButton>
           <NButton size="small" secondary @click="exportEngineersCsv">Экспорт CSV</NButton>
         </NSpace>
       </template>

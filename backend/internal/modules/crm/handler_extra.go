@@ -2,8 +2,8 @@ package crm
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -212,7 +212,12 @@ func buildAnalyticFilter(r *http.Request) (AnalyticFilter, error) {
 
 func writeExportPayload(w http.ResponseWriter, filename, contentType string, payload []byte) {
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	// FormatMediaType экранирует кавычки и кодирует кириллицу по RFC 2231 (filename*=utf-8''...).
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
 }
@@ -446,12 +451,45 @@ func (h *Handler) exportAnalytics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) exportContractorsReport(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
 	f, err := h.parseReportFilter(r, 365)
 	if err != nil {
 		platform.WriteError(w, h.logger, err)
 		return
 	}
-	ct, name, body, err := h.svc.ExportContractorsReport(r.Context(), f, exportFormatParam(r))
+	ct, name, body, err := h.svc.ExportContractorsReport(r.Context(), ac, f, exportFormatParam(r))
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	writeExportPayload(w, name, ct, body)
+}
+
+func (h *Handler) exportEngineersReport(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	f, err := h.parseReportFilter(r, 30)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	hideOffice := r.URL.Query().Get("hide_office") == "true" || r.URL.Query().Get("hide_office") == "1"
+	ct, name, body, err := h.svc.ExportEngineersReport(r.Context(), ac, f, exportFormatParam(r), hideOffice)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	writeExportPayload(w, name, ct, body)
+}
+
+func (h *Handler) exportAmountActsReport(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	f, err := h.parseReportFilter(r, 30)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	hideOffice := r.URL.Query().Get("hide_office") == "true" || r.URL.Query().Get("hide_office") == "1"
+	ct, name, body, err := h.svc.ExportAmountActsReport(r.Context(), ac, f, exportFormatParam(r), hideOffice)
 	if err != nil {
 		platform.WriteError(w, h.logger, err)
 		return
