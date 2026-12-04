@@ -165,3 +165,51 @@ func (r *PgRepository) SaveDailyPlan(ctx context.Context, p *DailyPlan) error {
 func (r *PgRepository) DeleteDailyPlan(ctx context.Context, id int64) error {
 	return platform.ExecExpectingOne(ctx, r.db, `DELETE FROM crm_daily_plans WHERE id = $1`, "План не найден", id)
 }
+
+// ListCertificatePayrollStats возвращает акты с оплаченной долей каждого исполнителя, городом работ и признаком дежурных работ.
+// Границы [from, to) сравниваются как календарные даты (work_date — DATE), без зависимости от часового пояса сессии БД.
+func (r *PgRepository) ListCertificatePayrollStats(ctx context.Context, from, to time.Time) ([]CertificatePayrollStat, error) {
+	rows, err := r.db.Query(ctx, `
+		WITH expanded AS (
+			SELECT c.id AS cert_id,
+			       (exe->>'user_id')::bigint AS exec_user_id,
+			       COALESCE((exe->>'sum')::numeric, 0) AS share_amount
+			FROM crm_certificates c
+			CROSS JOIN LATERAL jsonb_array_elements(c.executors) AS exe
+			WHERE c.deleted = FALSE AND jsonb_array_length(c.executors) > 0
+			UNION ALL
+			SELECT c.id,
+			       c.engineer_id AS exec_user_id,
+			       c.total_amount AS share_amount
+			FROM crm_certificates c
+			WHERE c.deleted = FALSE AND jsonb_array_length(c.executors) = 0
+		)
+		SELECT exp.exec_user_id,
+		       COALESCE(a.subdivision_id, ct.subdivision_id, 0) AS subdivision_id,
+		       c.work_date,
+		       CASE WHEN c.total_amount > 0 THEN c.paid_amount * (exp.share_amount / c.total_amount) ELSE 0 END AS paid_share,
+		       EXISTS (
+		           SELECT 1
+		           FROM jsonb_array_elements_text(c.work_types) AS wt
+		           WHERE lower(wt) LIKE '%дежур%'
+		       ) AS is_duty
+		FROM expanded exp
+		JOIN crm_certificates c ON c.id = exp.cert_id
+		LEFT JOIN crm_applications a ON a.id = c.application_id
+		LEFT JOIN crm_contractors ct ON ct.id = c.contractor_id
+		WHERE c.deleted = FALSE AND c.work_date >= $1::date AND c.work_date < $2::date
+	`, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CertificatePayrollStat{}
+	for rows.Next() {
+		var row CertificatePayrollStat
+		if err := rows.Scan(&row.EngineerID, &row.SubdivisionID, &row.WorkDate, &row.PaidAmount, &row.IsDuty); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}

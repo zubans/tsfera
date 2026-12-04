@@ -25,6 +25,7 @@ import {
   NDatePicker
 } from 'naive-ui'
 import EngineerScheduleBoard from './EngineerScheduleBoard.vue'
+import EngineerWeekGrid from './EngineerWeekGrid.vue'
 import { requestJSON, ApiError } from '@/shared/api/http'
 import {
   formatPhoneRU,
@@ -47,7 +48,8 @@ import type {
   CRMEnums,
   TrafficSource,
   CalendarLoad,
-  SlotCheckResult
+  SlotCheckResult,
+  TimesheetEntry
 } from '@/shared/types/domain'
 
 const auth = useAuthStore()
@@ -60,13 +62,13 @@ const viewMode = ref<ViewMode>('board')
 // Расписание инженеров на день: дата, загрузка с сервера и фильтр исполнителей.
 const boardDate = ref(startOfDay(new Date()))
 const boardLoad = ref<CalendarLoad | null>(null)
-const boardEngineerIds = ref<number[]>([])
+const periodTimesheet = ref<TimesheetEntry[]>([])
 // Предупреждения по времени заявки: сохранение после подтверждения, пересечение — запрет.
 const slotWarnings = ref<string[]>([])
 const slotConfirmed = ref(false)
 const pendingMove = ref<{ ev: CalendarEvent; engineerId: number; start: Date; end: Date; warnings: string[] } | null>(null)
 const anchorDate = ref(startOfWeek(new Date()))
-const selectedEngineerId = ref<number | null>(null)
+const selectedEngineerIds = ref<number[]>([])
 const selectedSubdivisionIds = ref<number[]>([])
 const onlyMyCalendar = ref(false)
 const onlyDuty = ref(false)
@@ -169,32 +171,65 @@ const orderedEngineers = computed(() => {
   })
 })
 
-const filteredEvents = computed(() =>
-  events.value.filter((ev) => {
+const filteredEvents = computed(() => {
+  const myId = onlyMyCalendar.value && auth.user?.id ? auth.user.id : null
+  const picked =
+    myId === null && selectedEngineerIds.value.length > 0 ? new Set(selectedEngineerIds.value) : null
+  const hidden = new Set(hiddenEngineerIds.value)
+  return events.value.filter((ev) => {
     if (onlyDuty.value && !ev.is_duty) return false
-    if (hiddenEngineerIds.value.includes(ev.engineer_id) && !selectedEngineerId.value) return false
+    if (myId !== null) {
+      return ev.engineer_id === myId || (ev.executor_ids ?? []).includes(myId)
+    }
+    if (picked) {
+      return picked.has(ev.engineer_id) || (ev.executor_ids ?? []).some((id) => picked.has(id))
+    }
+    if (hidden.size > 0) {
+      const participants = [ev.engineer_id, ...(ev.executor_ids ?? [])]
+      if (participants.every((id) => hidden.has(id))) return false
+    }
     return true
   })
-)
+})
 
 const filteredEngineers = computed(() => {
   if (selectedSubdivisionIds.value.length === 0) return orderedEngineers.value
   const subSet = new Set(selectedSubdivisionIds.value)
-  const boardIds =
-    viewMode.value === 'board' && boardLoad.value
-      ? new Set(boardLoad.value.engineers.map((e) => e.user_id))
-      : null
+  if (viewMode.value === 'board' && boardLoad.value) {
+    const boardIds = new Set(boardLoad.value.engineers.map((e) => e.user_id))
+    return orderedEngineers.value.filter(
+      (e) => (e.subdivision_id != null && subSet.has(e.subdivision_id)) || boardIds.has(e.id)
+    )
+  }
+  const activeHere = new Set<number>()
+  for (const ts of periodTimesheet.value) {
+    if ((ts.kind === 'work' || ts.kind === 'duty') && ts.subdivision_id != null && subSet.has(ts.subdivision_id)) {
+      activeHere.add(ts.user_id)
+    }
+  }
+  for (const ev of events.value) {
+    activeHere.add(ev.engineer_id)
+    for (const id of ev.executor_ids ?? []) activeHere.add(id)
+  }
   return orderedEngineers.value.filter(
-    (e) =>
-      (e.subdivision_id != null && subSet.has(e.subdivision_id)) ||
-      (boardIds !== null && boardIds.has(e.id))
+    (e) => (e.subdivision_id != null && subSet.has(e.subdivision_id)) || activeHere.has(e.id)
   )
 })
 
-const engineerOptions = computed(() => [
-  { label: 'Все инженеры', value: 0 },
-  ...filteredEngineers.value.map((e) => ({ label: e.full_name || e.username, value: e.id }))
-])
+const visibleWeekEngineers = computed(() => {
+  if (onlyMyCalendar.value && auth.user?.id) {
+    return filteredEngineers.value.filter((e) => e.id === auth.user?.id)
+  }
+  if (selectedEngineerIds.value.length > 0) {
+    const picked = new Set(selectedEngineerIds.value)
+    return filteredEngineers.value.filter((e) => picked.has(e.id))
+  }
+  return filteredEngineers.value.filter((e) => !hiddenEngineerIds.value.includes(e.id))
+})
+
+const engineerOptions = computed(() =>
+  filteredEngineers.value.map((e) => ({ label: e.full_name || e.username, value: e.id }))
+)
 
 const subdivisionOptions = computed(() =>
   subdivisions.value.map((s) => ({ label: s.name, value: s.id }))
@@ -220,7 +255,10 @@ const workTypeOptions = computed(() =>
 function eventsForDay(day: Date): CalendarEvent[] {
   const key = toISODate(day)
   return filteredEvents.value
-    .filter((ev) => ev.start.slice(0, 10) === key)
+    .filter((ev) => {
+      const d = new Date(ev.start)
+      return (Number.isNaN(d.getTime()) ? ev.start.slice(0, 10) : toISODate(d)) === key
+    })
     .sort((a, b) => a.start.localeCompare(b.start))
 }
 
@@ -325,13 +363,14 @@ async function loadCalendar() {
   try {
     const isBoard = viewMode.value === 'board'
     const start = isBoard ? boardDate.value : anchorDate.value
+    const spanDays = viewMode.value === 'day' || isBoard ? 1 : 7
     const from = toISODate(start)
-    const to = toISODate(addDays(start, viewMode.value === 'day' || isBoard ? 1 : 7))
+    const to = toISODate(addDays(start, spanDays))
     const params = new URLSearchParams({ from, to })
-    if (selectedEngineerId.value && selectedEngineerId.value > 0) {
-      params.set('engineer_id', String(selectedEngineerId.value))
-    } else if (onlyMyCalendar.value && auth.user?.id) {
+    if (onlyMyCalendar.value && auth.user?.id) {
       params.set('engineer_id', String(auth.user.id))
+    } else if (selectedEngineerIds.value.length === 1) {
+      params.set('engineer_id', String(selectedEngineerIds.value[0]))
     }
     if (selectedSubdivisionIds.value.length === 1) {
       params.set('subdivision_id', String(selectedSubdivisionIds.value[0]))
@@ -341,12 +380,18 @@ async function loadCalendar() {
     const loadParams = new URLSearchParams({ date: from })
     if (params.has('subdivision_id')) loadParams.set('subdivision_id', params.get('subdivision_id') ?? '')
     if (params.has('subdivision_ids')) loadParams.set('subdivision_ids', params.get('subdivision_ids') ?? '')
-    const [list, load] = await Promise.all([
+    const tsToIncl = toISODate(addDays(start, spanDays - 1))
+    const needTimesheet = !isBoard && selectedSubdivisionIds.value.length > 0
+    const [list, load, tsList] = await Promise.all([
       requestJSON<CalendarEvent[]>(`/api/v1/crm/applications/calendar?${params}`),
-      isBoard ? requestJSON<CalendarLoad>(`/api/v1/crm/calendar/load?${loadParams}`) : Promise.resolve(null)
+      isBoard ? requestJSON<CalendarLoad>(`/api/v1/crm/calendar/load?${loadParams}`) : Promise.resolve(null),
+      needTimesheet
+        ? requestJSON<TimesheetEntry[]>(`/api/v1/crm/timesheet?from=${from}&to=${tsToIncl}`).catch(() => [])
+        : Promise.resolve([])
     ])
     events.value = list ?? []
     boardLoad.value = load && Array.isArray(load.engineers) ? load : null
+    periodTimesheet.value = Array.isArray(tsList) ? tsList : []
     if (selectedEvent.value) {
       const updated = events.value.find((e) => e.id === selectedEvent.value?.id)
       if (updated) selectedEvent.value = updated
@@ -391,6 +436,7 @@ function onSubdivisionsChange(next: number[]) {
   selectedSubdivisionIds.value = next
   // Сбрасываем старый ответ расписания, чтобы до ответа сервера в списке не мигали инженеры прошлого города.
   boardLoad.value = null
+  periodTimesheet.value = []
   if (next.length > 0) {
     const subSet = new Set(next)
     const allowed = new Set(
@@ -398,11 +444,8 @@ function onSubdivisionsChange(next: number[]) {
         .filter((e) => e.subdivision_id != null && subSet.has(e.subdivision_id))
         .map((e) => e.id)
     )
-    if (selectedEngineerId.value && !allowed.has(selectedEngineerId.value)) {
-      selectedEngineerId.value = null
-    }
-    if (boardEngineerIds.value.length > 0) {
-      boardEngineerIds.value = boardEngineerIds.value.filter((id) => allowed.has(id))
+    if (selectedEngineerIds.value.length > 0) {
+      selectedEngineerIds.value = selectedEngineerIds.value.filter((id) => allowed.has(id))
     }
   }
 }
@@ -455,8 +498,8 @@ const boardTitle = computed(() =>
 const boardEvents = computed(() => events.value.filter((ev) => !onlyDuty.value || ev.is_duty))
 
 const boardVisibleIds = computed(() => {
-  if (boardEngineerIds.value.length > 0) return boardEngineerIds.value
-  if (selectedEngineerId.value) return [selectedEngineerId.value]
+  if (onlyMyCalendar.value && auth.user?.id) return [auth.user.id]
+  if (selectedEngineerIds.value.length > 0) return selectedEngineerIds.value
   const all = boardLoad.value?.engineers.map((e) => e.user_id) ?? []
   return all.filter((id) => !hiddenEngineerIds.value.includes(id))
 })
@@ -555,7 +598,9 @@ async function openCreateModal(prefill?: {
   appForm.value = {
     contractor_id: prefill?.contractorId ?? null,
     address_id: prefill?.addressId ?? null,
-    engineer_id: prefill?.engineerId ?? (selectedEngineerId.value || filteredEngineers.value[0]?.id || orderedEngineers.value[0]?.id || null),
+    engineer_id:
+      prefill?.engineerId ??
+      (selectedEngineerIds.value[0] || filteredEngineers.value[0]?.id || orderedEngineers.value[0]?.id || null),
     executor_ids: [],
     traffic_source_id: null,
     planned_sum: 0,
@@ -808,7 +853,7 @@ async function discussWithAI(ev: CalendarEvent) {
 // Пока не применены сохранённые настройки, смена режима не должна запускать лишнюю загрузку.
 const metaReady = ref(false)
 
-watch([anchorDate, boardDate, viewMode, selectedEngineerId, () => selectedSubdivisionIds.value.join(','), onlyMyCalendar], () => {
+watch([anchorDate, boardDate, viewMode, () => selectedEngineerIds.value.join(','), () => selectedSubdivisionIds.value.join(','), onlyMyCalendar], () => {
   if (!metaReady.value) return
   void loadCalendar()
 })
@@ -871,22 +916,15 @@ onMounted(async () => {
           <NRadioButton value="list">Список</NRadioButton>
         </NRadioGroup>
         <NSelect
-          v-if="viewMode === 'board' && auth.hasPerm('crm.calendar.select_user')"
-          v-model:value="boardEngineerIds"
+          v-if="auth.hasPerm('crm.calendar.select_user')"
+          v-model:value="selectedEngineerIds"
           multiple
           clearable
           filterable
           max-tag-count="responsive"
           style="width: 260px"
-          placeholder="Выберите исполнителей..."
-          :options="engineerOptions.filter((o) => o.value !== 0)"
-        />
-        <NSelect
-          v-if="viewMode !== 'board' && auth.hasPerm('crm.calendar.select_user')"
-          style="width: 210px"
-          :value="selectedEngineerId ?? 0"
+          placeholder="Все инженеры"
           :options="engineerOptions"
-          @update:value="(v) => (selectedEngineerId = Number(v) === 0 ? null : Number(v))"
         />
         <NSelect
           v-if="auth.hasPerm('crm.calendar.select_subdivision') && subdivisions.length > 0"
@@ -936,7 +974,18 @@ onMounted(async () => {
           @move="onBoardMove"
         />
       </template>
-      <div v-else-if="viewMode !== 'list'" class="calendar-grid" :class="{ single: viewMode === 'day' }">
+      <EngineerWeekGrid
+        v-else-if="viewMode === 'week'"
+        :engineers="visibleWeekEngineers"
+        :days="rangeDays"
+        :events="filteredEvents"
+        :can-create="auth.hasPerm('crm.application.create')"
+        :can-update="auth.hasPerm('crm.application.update')"
+        @open="openDetails"
+        @create="(p) => openCreateModal({ start: p.start, end: p.end, engineerId: p.engineerId })"
+        @move="onBoardMove"
+      />
+      <div v-else-if="viewMode === 'day'" class="calendar-grid single">
         <div
           v-for="day in rangeDays"
           :key="toISODate(day)"
@@ -998,7 +1047,14 @@ onMounted(async () => {
                 <span v-if="ev.analytic_rating || ev.rating">★ {{ ev.analytic_rating || ev.rating }}/5</span>
               </div>
             </div>
-            <div v-if="eventsForDay(day).length === 0" class="empty-day">Нет заявок</div>
+            <div
+              v-if="eventsForDay(day).length === 0"
+              class="empty-day"
+              :style="auth.hasPerm('crm.application.create') ? { cursor: 'pointer' } : undefined"
+              @click="auth.hasPerm('crm.application.create') && openCreateModal({ day })"
+            >
+              Нет заявок{{ auth.hasPerm('crm.application.create') ? ' — нажмите, чтобы создать' : '' }}
+            </div>
           </div>
         </div>
       </div>

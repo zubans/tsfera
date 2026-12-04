@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import SoftPhonePanel from './SoftPhonePanel.vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
@@ -43,7 +43,26 @@ const realtime = useRealtimeStore()
 const router = useRouter()
 const route = useRoute()
 
-const collapsed = ref(false)
+const SIDEBAR_STORAGE_KEY = 'tsfera.sidebar.collapsed'
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const collapsed = ref(readSidebarCollapsed())
+watch(collapsed, (v) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, v ? '1' : '0')
+    }
+  } catch {
+    // Игнорируем ограничения хранилища браузера (например, приватный режим).
+  }
+})
 const searchOpen = ref(false)
 const searchQuery = ref('')
 const searchResults = ref<SearchResult[]>([])
@@ -318,11 +337,10 @@ async function handleLogout() {
 <template>
   <NLayout has-sider style="min-height: 100vh">
     <NLayoutSider
-      bordered
+      :bordered="!collapsed"
       collapse-mode="width"
-      :collapsed-width="64"
+      :collapsed-width="0"
       :width="245"
-      show-trigger
       v-model:collapsed="collapsed"
       style="background: #0f172a; color: #f8fafc"
     >
@@ -342,6 +360,14 @@ async function handleLogout() {
     <NLayout>
       <NLayoutHeader bordered class="app-header">
         <div class="header-left">
+          <NButton
+            size="small"
+            secondary
+            :title="collapsed ? 'Показать боковое меню' : 'Скрыть боковое меню'"
+            @click="collapsed = !collapsed"
+          >
+            {{ collapsed ? '☰ Меню' : '◀ Скрыть меню' }}
+          </NButton>
           <NButton size="small" secondary @click="searchOpen = true">
             Поиск по базе и CRM
           </NButton>
@@ -622,6 +648,9 @@ async function handleLogout() {
   letter-spacing: 0.3px;
 }
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   min-height: 56px;
   height: auto;
   padding: 8px 16px;

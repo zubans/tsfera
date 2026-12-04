@@ -514,7 +514,10 @@ func (s *Service) CallConversionReport(ctx context.Context, f ReportFilter) (*Ca
 }
 
 func (s *Service) ContractorsReport(ctx context.Context, auth *platform.AuthContext, f ReportFilter) ([]ContractorReportRow, error) {
-	if auth != nil && !hasWithoutSubdivisionAccess(auth) && auth.SubdivisionID != nil && len(f.SubdivisionIDs) == 0 {
+	if auth != nil && !hasWithoutSubdivisionAccess(auth) {
+		if auth.SubdivisionID == nil {
+			return []ContractorReportRow{}, nil
+		}
 		f.SubdivisionIDs = []int64{*auth.SubdivisionID}
 	}
 	return s.repo.ContractorsReport(ctx, f)

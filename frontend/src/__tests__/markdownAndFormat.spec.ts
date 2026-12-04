@@ -8,6 +8,7 @@ import {
   toDateInput,
   dateInputToRFC3339
 } from '@/shared/utils/format'
+import { parseContentDispositionFilename } from '@/shared/api/download'
 
 describe('markdown & outline helpers', () => {
   it('renders inline and block mathematics without trusted HTML commands', () => {
@@ -70,5 +71,16 @@ describe('format helpers', () => {
   it('converts between YYYY-MM-DD and RFC3339 date strings', () => {
     expect(toDateInput('2026-11-13T12:30:00Z')).toBe('2026-11-13')
     expect(dateInputToRFC3339('2026-11-13')).toBe('2026-11-13T00:00:00Z')
+  })
+
+  it('parses RFC 5987 UTF-8 and quoted Content-Disposition filenames', () => {
+    const encoded = encodeURIComponent('Недельный_расчет_filled.xlsx')
+    expect(
+      parseContentDispositionFilename(`attachment; filename*=utf-8''${encoded}`, 'fallback.xlsx')
+    ).toBe('Недельный_расчет_filled.xlsx')
+    expect(
+      parseContentDispositionFilename('attachment; filename="engineers-report.xlsx"', 'fallback.xlsx')
+    ).toBe('engineers-report.xlsx')
+    expect(parseContentDispositionFilename('', 'fallback.xlsx')).toBe('fallback.xlsx')
   })
 })
