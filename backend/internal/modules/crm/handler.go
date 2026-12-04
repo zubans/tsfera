@@ -140,6 +140,7 @@ func (h *Handler) Mount(r chi.Router) {
 			cr.With(platform.RequirePermission("crm.call.view")).Get("/calls/{id}/recording", h.getCallRecording)
 			cr.With(platform.RequirePermission("crm.call.update")).Post("/calls/{id}/transcribe", h.transcribeCall)
 			cr.With(platform.RequirePermission("crm.call.update")).Post("/calls/transfer", h.transferCall)
+			cr.Post("/calls/callback", h.initiateCallback)
 			cr.With(platform.RequirePermission("crm.call.view")).Get("/miss-calls", h.listMissCallPool)
 			cr.With(platform.RequirePermission("crm.call.update")).Post("/miss-calls/{callId}/viewed", h.markMissCallViewed)
 			cr.Get("/softphone/config", h.softphoneConfig)
@@ -1240,6 +1241,31 @@ func (h *Handler) softphoneConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	platform.WriteJSON(w, http.StatusOK, cfg)
+}
+
+func (h *Handler) initiateCallback(w http.ResponseWriter, r *http.Request) {
+	ac, _ := platform.AuthFromContext(r.Context())
+	var in struct {
+		ToNumber string `json:"to_number"`
+		Number   string `json:"number"`
+	}
+	if err := platform.DecodeJSON(r, &in); err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	target := strings.TrimSpace(in.ToNumber)
+	if target == "" {
+		target = strings.TrimSpace(in.Number)
+	}
+	cmdID, err := h.svc.InitiateCallback(r.Context(), ac, target)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]string{
+		"status":     "ok",
+		"command_id": cmdID,
+	})
 }
 
 func (h *Handler) listSubdivisions(w http.ResponseWriter, r *http.Request) {

@@ -2,11 +2,14 @@ package crm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/zubans/tsfera/backend/pkg/platform"
 )
 
 func mangoForm(raw string) url.Values {
@@ -93,5 +96,93 @@ func TestMangoRejectsForeignRecordingRedirect(t *testing.T) {
 	a := MangoAdapter{Key: "key", Secret: "secret", BaseURL: server.URL, Client: server.Client()}
 	if _, _, err := a.Recording(context.Background(), "r"); err == nil {
 		t.Fatal("foreign redirect accepted")
+	}
+}
+
+func TestMangoCallbackContractAndService(t *testing.T) {
+	var captured struct {
+		CommandID string            `json:"command_id"`
+		From      map[string]string `json:"from"`
+		ToNumber  string            `json:"to_number"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/commands/callback" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		adapter := MangoAdapter{Key: "key", Secret: "secret"}
+		raw, err := adapter.verify(r.PostForm)
+		if err != nil {
+			t.Errorf("invalid signature: %v", err)
+			w.WriteHeader(401)
+			return
+		}
+		if err := json.Unmarshal(raw, &captured); err != nil {
+			t.Error(err)
+			return
+		}
+		if captured.ToNumber == "70000000000" {
+			fmt.Fprint(w, `{"result":3103}`)
+			return
+		}
+		fmt.Fprint(w, `{"result":1000}`)
+	}))
+	defer server.Close()
+
+	repo := newMemRepo()
+	uid := int64(42)
+	if err := repo.SaveSipAccount(context.Background(), &SipAccount{
+		Name:      "MANGO 12",
+		AbonentID: "12",
+		UserID:    &uid,
+		Active:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(repo, nil, nil, nil, Config{
+		TelephonyProvider: "mango",
+		MangoBaseURL:      server.URL,
+		MangoAPIKey:       "key",
+		MangoAPISecret:    "secret",
+	}, nil)
+	svc.httpClient = server.Client()
+
+	auth := &platform.AuthContext{UserID: uid}
+	cfg, err := svc.GetSoftPhoneConfig(context.Background(), auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Enabled || !cfg.CallbackEnabled || cfg.AbonentID != "12" {
+		t.Fatalf("unexpected softphone config: %+v", cfg)
+	}
+
+	cmdID, err := svc.InitiateCallback(context.Background(), auth, "+7 (920) 705-07-07")
+	if err != nil {
+		t.Fatalf("InitiateCallback failed: %v", err)
+	}
+	if cmdID == "" || captured.CommandID != cmdID || captured.From["extension"] != "12" || captured.ToNumber != "79207050707" {
+		t.Fatalf("unexpected callback payload: cmd=%q captured=%+v", cmdID, captured)
+	}
+
+	if _, err := svc.InitiateCallback(context.Background(), auth, "89207050707"); err != nil {
+		t.Fatalf("8-prefix callback failed: %v", err)
+	}
+	if captured.ToNumber != "79207050707" {
+		t.Fatalf("8-prefix not normalized: %q", captured.ToNumber)
+	}
+
+	if _, err := svc.InitiateCallback(context.Background(), auth, "70000000000"); err == nil {
+		t.Fatal("expected error for MANGO non-1000 result")
+	}
+	if _, err := svc.InitiateCallback(context.Background(), auth, "abc"); err == nil {
+		t.Fatal("expected validation error for invalid target")
+	}
+	if _, err := svc.InitiateCallback(context.Background(), &platform.AuthContext{UserID: 999}, "+79207050707"); err == nil {
+		t.Fatal("expected error for user without sip account")
 	}
 }

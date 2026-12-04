@@ -301,6 +301,76 @@ func (m *MangoAdapter) Transfer(ctx context.Context, callID, target string) erro
 	return nil
 }
 
+// normalizeMangoCallbackTarget приводит номер телефона к формату MANGO (цифры без +, 8XXXXXXXXXX -> 7XXXXXXXXXX) или пропускает SIP URI.
+func normalizeMangoCallbackTarget(raw string) (string, error) {
+	target := strings.TrimSpace(raw)
+	if target == "" || len(target) > 128 || strings.ContainsAny(target, "\r\n") {
+		return "", platform.NewValidation("Укажите номер телефона", nil)
+	}
+	if strings.HasPrefix(target, "sip:") {
+		return target, nil
+	}
+	var digits strings.Builder
+	for _, c := range target {
+		switch {
+		case c >= '0' && c <= '9':
+			digits.WriteRune(c)
+		case c == '+' || c == '-' || c == ' ' || c == '(' || c == ')' || c == '\t':
+			continue
+		default:
+			return "", platform.NewValidation("Укажите корректный номер телефона или SIP URI", nil)
+		}
+	}
+	cleaned := digits.String()
+	if len(cleaned) == 11 && cleaned[0] == '8' {
+		cleaned = "7" + cleaned[1:]
+	}
+	if len(cleaned) < 2 || len(cleaned) > 20 {
+		return "", platform.NewValidation("Укажите корректный номер телефона", nil)
+	}
+	return cleaned, nil
+}
+
+// Callback инициирует исходящий звонок (click-to-call): сначала звонит внутренний номер сотрудника, затем соединяет с абонентом.
+func (m *MangoAdapter) Callback(ctx context.Context, extension, target string) (string, error) {
+	extension = strings.TrimSpace(extension)
+	if extension == "" || len(extension) > 64 || strings.ContainsAny(extension, "\r\n") {
+		return "", platform.NewValidation("Некорректный внутренний номер сотрудника", nil)
+	}
+	normalized, err := normalizeMangoCallbackTarget(target)
+	if err != nil {
+		return "", err
+	}
+	token := make([]byte, 12)
+	if _, err := rand.Read(token); err != nil {
+		return "", err
+	}
+	commandID := "tsfera-cb-" + hex.EncodeToString(token)
+	payload := map[string]any{
+		"command_id": commandID,
+		"from":       map[string]string{"extension": extension},
+		"to_number":  normalized,
+	}
+	response, err := m.request(ctx, "/commands/callback", payload)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", platform.NewRuleError(fmt.Sprintf("MANGO: HTTP %d", response.StatusCode))
+	}
+	var result struct {
+		Result mangoScalar `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
+		return "", platform.NewRuleError("Некорректный ответ MANGO")
+	}
+	if result.Result != "1000" {
+		return "", platform.NewRuleError("MANGO отклонила вызов: код " + string(result.Result))
+	}
+	return commandID, nil
+}
+
 func (m *MangoAdapter) Recording(ctx context.Context, id string) (string, []byte, error) {
 	response, err := m.request(ctx, "/queries/recording/post", map[string]string{"recording_id": id, "action": "download"})
 	if err != nil {

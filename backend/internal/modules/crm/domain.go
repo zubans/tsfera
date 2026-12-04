@@ -208,16 +208,18 @@ type SipAccount struct {
 
 // SoftPhoneConfig выдаётся браузеру только для авторизованного сотрудника и без устаревшего XOR-ключа.
 type SoftPhoneConfig struct {
-	AbonentID string `json:"abonent_id,omitempty"`
-	Enabled   bool   `json:"enabled"`
-	Name      string `json:"name,omitempty"`
-	Domain    string `json:"domain,omitempty"`
-	Login     string `json:"login,omitempty"`
-	Password  string `json:"password,omitempty"`
-	Protocol  string `json:"protocol,omitempty"`
-	Server    string `json:"server,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	WSURL     string `json:"ws_url,omitempty"`
+	AbonentID       string `json:"abonent_id,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	CallbackEnabled bool   `json:"callback_enabled,omitempty"`
+	Provider        string `json:"provider,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Domain          string `json:"domain,omitempty"`
+	Login           string `json:"login,omitempty"`
+	Password        string `json:"password,omitempty"`
+	Protocol        string `json:"protocol,omitempty"`
+	Server          string `json:"server,omitempty"`
+	Port            int    `json:"port,omitempty"`
+	WSURL           string `json:"ws_url,omitempty"`
 }
 
 type Contractor struct {
@@ -545,35 +547,35 @@ type QueueUser struct {
 }
 
 type CallRecord struct {
-	ID              int64           `json:"id"`
-	ExternalCallID  string          `json:"external_call_id"`
-	AbonentID       string          `json:"abonent_id"`
-	ExtTrackingID   string          `json:"ext_tracking_id"`
-	Direction       string          `json:"direction"`
-	Status          string          `json:"status"`
-	CallerPhone     string          `json:"caller_phone"`
-	CalleePhone     string          `json:"callee_phone"`
-	SipLogin        string          `json:"sip_login"`
-	UserID          *int64          `json:"user_id,omitempty"`
-	ContractorID    *int64          `json:"contractor_id,omitempty"`
-	ContractorName  string          `json:"contractor_name,omitempty"`
-	TrafficSourceID *int64          `json:"traffic_source_id,omitempty"`
-	CallerType      int             `json:"caller_type"`
-	CallResult      int             `json:"call_result"`
-	TypeOfAppeal    string          `json:"type_of_appeal"`
-	Comment         string          `json:"comment"`
+	ID               int64           `json:"id"`
+	ExternalCallID   string          `json:"external_call_id"`
+	AbonentID        string          `json:"abonent_id"`
+	ExtTrackingID    string          `json:"ext_tracking_id"`
+	Direction        string          `json:"direction"`
+	Status           string          `json:"status"`
+	CallerPhone      string          `json:"caller_phone"`
+	CalleePhone      string          `json:"callee_phone"`
+	SipLogin         string          `json:"sip_login"`
+	UserID           *int64          `json:"user_id,omitempty"`
+	ContractorID     *int64          `json:"contractor_id,omitempty"`
+	ContractorName   string          `json:"contractor_name,omitempty"`
+	TrafficSourceID  *int64          `json:"traffic_source_id,omitempty"`
+	CallerType       int             `json:"caller_type"`
+	CallResult       int             `json:"call_result"`
+	TypeOfAppeal     string          `json:"type_of_appeal"`
+	Comment          string          `json:"comment"`
 	RecordURL        string          `json:"record_url"`
 	TranscriptText   string          `json:"transcript_text,omitempty"`
 	TranscriptStatus string          `json:"transcript_status,omitempty"`
 	TranscriptError  string          `json:"transcript_error,omitempty"`
 	TranscribedAt    *time.Time      `json:"transcribed_at,omitempty"`
 	DurationSec      int             `json:"duration_sec"`
-	StartedAt       time.Time       `json:"started_at"`
-	AnswerTime      *time.Time      `json:"answer_time,omitempty"`
-	EndedAt         *time.Time      `json:"ended_at,omitempty"`
-	RawPayload      json.RawMessage `json:"raw_payload,omitempty"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	StartedAt        time.Time       `json:"started_at"`
+	AnswerTime       *time.Time      `json:"answer_time,omitempty"`
+	EndedAt          *time.Time      `json:"ended_at,omitempty"`
+	RawPayload       json.RawMessage `json:"raw_payload,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 type RefItem struct {

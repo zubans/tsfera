@@ -381,7 +381,7 @@ async function handleLogout() {
             secondary
             @click="sipPanelOpen = true"
           >
-            SIP: {{ realtime.softPhone.login }}
+            {{ realtime.softPhone.login ? `SIP: ${realtime.softPhone.login}` : `Телефон: ${realtime.softPhone.abonent_id || realtime.softPhone.name || 'ВАТС'}` }}
           </NButton>
         </div>
 

@@ -1617,18 +1617,42 @@ func (s *Service) GetSoftPhoneConfig(ctx context.Context, auth *platform.AuthCon
 	if wsURL == "" {
 		wsURL = fmt.Sprintf("%s://%s:%d/ws", proto, sip.Server, sip.Port)
 	}
+	callbackEnabled := s.cfg.TelephonyProvider == "mango" &&
+		strings.TrimSpace(s.cfg.MangoAPIKey) != "" &&
+		strings.TrimSpace(s.cfg.MangoAPISecret) != "" &&
+		strings.TrimSpace(sip.AbonentID) != ""
 	return &SoftPhoneConfig{
-		Enabled:   true,
-		Name:      sip.Name,
-		AbonentID: sip.AbonentID,
-		Domain:    sip.Domain,
-		Login:     sip.Login,
-		Password:  sip.Password,
-		Protocol:  proto,
-		Server:    sip.Server,
-		Port:      sip.Port,
-		WSURL:     wsURL,
+		Enabled:         true,
+		CallbackEnabled: callbackEnabled,
+		Provider:        s.cfg.TelephonyProvider,
+		Name:            sip.Name,
+		AbonentID:       sip.AbonentID,
+		Domain:          sip.Domain,
+		Login:           sip.Login,
+		Password:        sip.Password,
+		Protocol:        proto,
+		Server:          sip.Server,
+		Port:            sip.Port,
+		WSURL:           wsURL,
 	}, nil
+}
+
+// InitiateCallback запускает исходящий звонок через ВАТС MANGO от привязанного внутреннего номера текущего пользователя.
+func (s *Service) InitiateCallback(ctx context.Context, auth *platform.AuthContext, target string) (string, error) {
+	if auth == nil {
+		return "", platform.NewUnauthorized("Требуется авторизация")
+	}
+	if s.cfg.TelephonyProvider != "mango" {
+		return "", platform.NewNotConfigured("Исходящий вызов через ВАТС поддерживается только для MANGO")
+	}
+	sip, err := s.repo.GetSipAccountByUser(ctx, auth.UserID)
+	if err != nil {
+		return "", err
+	}
+	if sip == nil || strings.TrimSpace(sip.AbonentID) == "" {
+		return "", platform.NewRuleError("У пользователя не привязан внутренний номер ВАТС")
+	}
+	return s.mangoAdapter().Callback(ctx, sip.AbonentID, target)
 }
 
 func (s *Service) AmountActsReport(ctx context.Context, auth *platform.AuthContext, from, to time.Time, engineerIDs, subdivisionIDs []int64) ([]AmountActsReportRow, error) {

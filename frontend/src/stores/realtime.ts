@@ -12,6 +12,8 @@ export interface IncomingCallPopup {
 
 export interface SoftPhoneConfig {
   enabled: boolean
+  callback_enabled?: boolean
+  provider?: string
   name?: string
   domain?: string
   password?: string
