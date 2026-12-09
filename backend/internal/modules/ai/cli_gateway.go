@@ -158,8 +158,16 @@ func (g *Gateway) callGatewayChat(ctx context.Context, p *Provider, m *Model, re
 	return &CompletionResponse{Content: strings.TrimSpace(full.String())}, nil
 }
 
-// listGatewayModels возвращает модели, разрешённые ключу шлюза.
-func (g *Gateway) listGatewayModels(ctx context.Context, p *Provider) ([]string, error) {
+// ImportedModel — модель провайдера, полученная при импорте из агента или шлюза.
+type ImportedModel struct {
+	ID            string
+	Name          string
+	Capability    ModelCapability
+	ContextWindow int
+}
+
+// listGatewayModelDescriptors возвращает модели, разрешённые ключу шлюза, с определённой возможностью.
+func (g *Gateway) listGatewayModelDescriptors(ctx context.Context, p *Provider) ([]ImportedModel, error) {
 	resp, err := g.gatewayRequest(ctx, p, http.MethodGet, "/models", nil)
 	if err != nil {
 		return nil, err
@@ -167,17 +175,34 @@ func (g *Gateway) listGatewayModels(ctx context.Context, p *Provider) ([]string,
 	defer resp.Body.Close()
 	var parsed struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID            string   `json:"id"`
+			Name          string   `json:"name"`
+			Type          string   `json:"type"`
+			Capability    string   `json:"capability"`
+			Mode          string   `json:"mode"`
+			Capabilities  []string `json:"capabilities"`
+			Context       int      `json:"context"`
+			ContextWindow int      `json:"context_window"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("%s: некорректный список моделей шлюза: %w", p.Name, err)
 	}
-	var out []string
+	var out []ImportedModel
 	for _, d := range parsed.Data {
-		if d.ID != "" {
-			out = append(out, d.ID)
+		if d.ID == "" {
+			continue
 		}
+		ctxWin := d.Context
+		if ctxWin <= 0 {
+			ctxWin = d.ContextWindow
+		}
+		out = append(out, ImportedModel{
+			ID:            d.ID,
+			Name:          strings.TrimSpace(d.Name),
+			Capability:    detectGatewayModelCapability(d.ID, d.Name, d.Type, d.Capability, d.Mode, d.Capabilities),
+			ContextWindow: ctxWin,
+		})
 	}
 	if len(out) == 0 {
 		return nil, platform.NewValidation(p.Name+": шлюз не вернул ни одной модели — проверьте ключ и список разрешённых моделей", nil)
@@ -185,15 +210,113 @@ func (g *Gateway) listGatewayModels(ctx context.Context, p *Provider) ([]string,
 	return out, nil
 }
 
-// ListProviderModels — модели провайдера для импорта: консольный агент или шлюз.
-func (g *Gateway) ListProviderModels(ctx context.Context, p *Provider) ([]string, error) {
+// detectGatewayModelCapability определяет назначение модели шлюза по метаданным /v1/models,
+// а при их отсутствии — по характерным признакам embedding-моделей в имени.
+func detectGatewayModelCapability(id, name, modelType, capability, mode string, capabilities []string) ModelCapability {
+	for _, raw := range []string{modelType, capability, mode} {
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if v == "embedding" || v == "embeddings" {
+			return CapEmbedding
+		}
+	}
+	if len(capabilities) > 0 {
+		for _, c := range capabilities {
+			v := strings.ToLower(strings.TrimSpace(c))
+			if v == "embedding" || v == "embeddings" {
+				return CapEmbedding
+			}
+		}
+		return CapChat
+	}
+	if looksLikeEmbeddingModel(id, name) {
+		return CapEmbedding
+	}
+	return CapChat
+}
+
+// looksLikeEmbeddingModel распознаёт embedding-модели по имени, если шлюз отдаёт только OpenAI-минимум {id}.
+func looksLikeEmbeddingModel(id, name string) bool {
+	combined := strings.ToLower(strings.TrimSpace(id) + " " + strings.TrimSpace(name))
+	if strings.Contains(combined, "rerank") {
+		return false
+	}
+	if strings.Contains(combined, "embed") {
+		return true
+	}
+	tokens := strings.FieldsFunc(combined, func(r rune) bool {
+		return r == '/' || r == ':' || r == ' ' || r == '_' || r == '-'
+	})
+	for _, tok := range tokens {
+		switch tok {
+		case "bge", "e5", "gte", "minilm":
+			return true
+		}
+	}
+	return false
+}
+
+// ListProviderModelDescriptors — модели провайдера для импорта с определёнными возможностями.
+func (g *Gateway) ListProviderModelDescriptors(ctx context.Context, p *Provider) ([]ImportedModel, error) {
 	switch {
 	case p.Kind.IsCLI():
-		return g.listCLIModels(ctx, p)
+		names, err := g.listCLIModels(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]ImportedModel, 0, len(names))
+		for _, n := range names {
+			out = append(out, ImportedModel{ID: n, Capability: CapChat})
+		}
+		return out, nil
 	case p.Kind == ProviderCLIGateway:
-		return g.listGatewayModels(ctx, p)
+		return g.listGatewayModelDescriptors(ctx, p)
 	}
 	return nil, platform.NewValidation("Загрузка списка моделей поддерживается для консольных агентов и шлюза", nil)
+}
+
+// ListProviderModels — идентификаторы моделей провайдера для импорта: консольный агент или шлюз.
+func (g *Gateway) ListProviderModels(ctx context.Context, p *Provider) ([]string, error) {
+	items, err := g.ListProviderModelDescriptors(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.ID)
+	}
+	return out, nil
+}
+
+// embedGateway запрашивает вектор эмбеддинга через OpenAI-совместимый /v1/embeddings шлюза.
+func (g *Gateway) embedGateway(ctx context.Context, p *Provider, m *Model, text string) ([]float64, error) {
+	timeout := providerTimeout(p)
+	if timeout > 60*time.Second {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	payload := map[string]any{
+		"model": m.ModelID,
+		"input": text,
+	}
+	resp, err := g.gatewayRequest(ctx, p, http.MethodPost, "/embeddings", payload)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var parsed struct {
+		Data []struct {
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("%s: некорректный ответ эмбеддингов шлюза: %w", p.Name, err)
+	}
+	if len(parsed.Data) == 0 {
+		return nil, nil
+	}
+	return parsed.Data[0].Embedding, nil
 }
 
 // resolveVisionModel подбирает активную модель шлюза agy (cli_gateway) для анализа схем и изображений.
@@ -206,7 +329,7 @@ func (g *Gateway) resolveVisionModel(ctx context.Context, auth *platform.AuthCon
 		if err != nil {
 			return nil, nil, err
 		}
-		if cand != nil && cand.Active {
+		if cand != nil && cand.Active && cand.Capability == CapChat {
 			m = cand
 		}
 	}

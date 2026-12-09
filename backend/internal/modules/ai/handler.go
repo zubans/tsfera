@@ -252,7 +252,7 @@ func (h *Handler) importProviderModels(w http.ResponseWriter, r *http.Request) {
 		platform.WriteError(w, h.logger, platform.NewNotFound("Провайдер не найден"))
 		return
 	}
-	names, err := h.gateway.ListProviderModels(r.Context(), p)
+	items, err := h.gateway.ListProviderModelDescriptors(r.Context(), p)
 	if err != nil {
 		platform.WriteError(w, h.logger, err)
 		return
@@ -262,25 +262,57 @@ func (h *Handler) importProviderModels(w http.ResponseWriter, r *http.Request) {
 		platform.WriteError(w, h.logger, err)
 		return
 	}
-	have := map[string]bool{}
-	for _, m := range existing {
-		if m.ProviderID == id {
-			have[m.ModelID] = true
+	have := map[string]*Model{}
+	for i := range existing {
+		if existing[i].ProviderID == id {
+			have[existing[i].ModelID] = &existing[i]
 		}
 	}
+	available := make([]string, 0, len(items))
 	added := []string{}
-	for _, name := range names {
-		if have[name] {
+	updated := []string{}
+	for _, item := range items {
+		available = append(available, item.ID)
+		capVal := item.Capability
+		if capVal == "" {
+			capVal = CapChat
+		}
+		ctxWin := item.ContextWindow
+		if ctxWin <= 0 {
+			if capVal == CapEmbedding {
+				ctxWin = 8192
+			} else {
+				ctxWin = 200000
+			}
+		}
+		if cur, ok := have[item.ID]; ok {
+			// Если ранее модель шлюза была импортирована как chat, но теперь распознана как embedding — обновляем тип.
+			if cur.Capability == CapChat && capVal == CapEmbedding {
+				cur.Capability = CapEmbedding
+				cur.IsDefault = false
+				if item.ContextWindow > 0 || cur.ContextWindow == 200000 {
+					cur.ContextWindow = ctxWin
+				}
+				if err := h.repo.SaveModel(r.Context(), cur); err != nil {
+					platform.WriteError(w, h.logger, err)
+					return
+				}
+				updated = append(updated, item.ID)
+			}
 			continue
 		}
-		m := Model{ProviderID: id, Name: p.Name + " · " + name, ModelID: name, Capability: CapChat, ContextWindow: 200000, OpenToAll: true, Active: true}
+		label := item.ID
+		if item.Name != "" {
+			label = item.Name
+		}
+		m := Model{ProviderID: id, ProviderName: p.Name, ProviderKind: p.Kind, Name: p.Name + " · " + label, ModelID: item.ID, Capability: capVal, ContextWindow: ctxWin, OpenToAll: true, Active: true}
 		if err := h.repo.SaveModel(r.Context(), &m); err != nil {
 			platform.WriteError(w, h.logger, err)
 			return
 		}
-		added = append(added, name)
+		added = append(added, item.ID)
 	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{"available": names, "added": added})
+	platform.WriteJSON(w, http.StatusOK, map[string]any{"available": available, "added": added, "updated": updated})
 }
 
 // listTaskAssignments возвращает все задачи с назначенной и фактически используемой моделью.
@@ -342,8 +374,12 @@ func (h *Handler) saveTaskAssignment(w http.ResponseWriter, r *http.Request) {
 			platform.WriteError(w, h.logger, platform.NewValidation(fmt.Sprintf("Модель %s не подходит для задачи: нужна возможность %s", m.Name, task.Capability()), nil))
 			return
 		}
-		if m.ProviderKind.UsesTextTools() && task.Capability() != CapChat {
-			platform.WriteError(w, h.logger, platform.NewValidation("Консольные агенты и шлюз подходят только для текстовых задач", nil))
+		if m.ProviderKind.IsCLI() && task.Capability() != CapChat {
+			platform.WriteError(w, h.logger, platform.NewValidation("Консольные агенты подходят только для текстовых задач", nil))
+			return
+		}
+		if m.ProviderKind == ProviderCLIGateway && task.Capability() != CapChat && task.Capability() != CapEmbedding {
+			platform.WriteError(w, h.logger, platform.NewValidation("Шлюз консольных агентов подходит только для текстовых задач, анализа схем и эмбеддингов", nil))
 			return
 		}
 		if task == TaskVision && m.ProviderKind != ProviderCLIGateway {

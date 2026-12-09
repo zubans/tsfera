@@ -68,7 +68,12 @@ func (m *memAIRepo) ListModels(_ context.Context, cap *ModelCapability) ([]Model
 		if cap != nil && mdl.Capability != *cap {
 			continue
 		}
-		out = append(out, *mdl)
+		cp := *mdl
+		if p, ok := m.providers[cp.ProviderID]; ok {
+			cp.ProviderKind = p.Kind
+			cp.ProviderName = p.Name
+		}
+		out = append(out, cp)
 	}
 	return out, nil
 }
@@ -80,6 +85,10 @@ func (m *memAIRepo) GetModel(_ context.Context, id int64) (*Model, error) {
 		return nil, nil
 	}
 	cp := *mdl
+	if p, ok := m.providers[cp.ProviderID]; ok {
+		cp.ProviderKind = p.Kind
+		cp.ProviderName = p.Name
+	}
 	return &cp, nil
 }
 func (m *memAIRepo) GetDefaultModel(_ context.Context, capability ModelCapability) (*Model, error) {
