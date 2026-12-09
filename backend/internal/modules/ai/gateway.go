@@ -211,6 +211,8 @@ func (g *Gateway) Embed(ctx context.Context, text string) ([]float64, error) {
 	switch p.Kind {
 	case ProviderOpenAI, ProviderOpenAICompat:
 		return g.embedOpenAI(ctx, p, m, text)
+	case ProviderCLIGateway:
+		return g.embedGateway(ctx, p, m, text)
 	case ProviderOllama:
 		return g.embedOllama(ctx, p, m, text)
 	case ProviderGemini:

@@ -17,6 +17,7 @@ import {
   NTag,
   NAlert,
   NInputNumber,
+  NPopconfirm,
   type DataTableColumns
 } from 'naive-ui'
 import { requestJSON, requestSSE, ApiError } from '@/shared/api/http'
@@ -112,15 +113,21 @@ const KIND_HINTS: Record<string, { url: string; key: string; help: string }> = {
 }
 const providerHint = computed(() => KIND_HINTS[providerForm.value.kind])
 
-const providerForm = ref({
-  name: '',
-  kind: 'openai_compat',
-  base_url: 'https://api.openai.com',
-  api_key: '',
-  active: true,
-  is_default: false,
-  timeout_seconds: 300
-})
+function defaultProviderForm() {
+  return {
+    id: 0,
+    name: '',
+    kind: 'openai_compat',
+    base_url: 'https://api.openai.com',
+    api_key: '',
+    active: true,
+    is_default: false,
+    timeout_seconds: 300
+  }
+}
+
+const providerForm = ref(defaultProviderForm())
+const editingProviderHasKey = ref(false)
 
 const modelForm = ref({
   provider_id: null as number | null,
@@ -258,17 +265,64 @@ async function loadAdminAI() {
 }
 
 const importingProviderId = ref<number | null>(null)
+const deletingProviderId = ref<number | null>(null)
+
+function editProvider(p: AIProvider) {
+  providerForm.value = {
+    id: p.id,
+    name: p.name,
+    kind: p.kind,
+    base_url: p.base_url,
+    api_key: '',
+    active: p.active,
+    is_default: p.is_default,
+    timeout_seconds: p.timeout_seconds || 300
+  }
+  editingProviderHasKey.value = p.has_api_key
+}
+
+function resetProviderForm() {
+  providerForm.value = defaultProviderForm()
+  editingProviderHasKey.value = false
+}
+
+async function deleteProvider(p: AIProvider) {
+  deletingProviderId.value = p.id
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    await requestJSON(`/api/v1/ai/providers/${p.id}`, { method: 'DELETE' })
+    if (modelForm.value.provider_id === p.id) {
+      modelForm.value.provider_id = null
+    }
+    if (providerForm.value.id === p.id) {
+      resetProviderForm()
+    }
+    statusMsg.value = `Провайдер «${p.name}» удалён`
+    await loadAdminAI()
+  } catch (err) {
+    errorMsg.value = err instanceof ApiError ? err.message : 'Не удалось удалить провайдера'
+  } finally {
+    deletingProviderId.value = null
+  }
+}
 
 async function importModels(p: AIProvider) {
   importingProviderId.value = p.id
   errorMsg.value = ''
   statusMsg.value = ''
   try {
-    const res = await requestJSON<{ available: string[]; added: string[] }>(`/api/v1/ai/providers/${p.id}/import-models`, {
-      method: 'POST'
-    })
-    statusMsg.value = res.added.length
-      ? `${p.name}: добавлены модели ${res.added.join(', ')}`
+    const res = await requestJSON<{ available: string[]; added: string[]; updated?: string[] }>(
+      `/api/v1/ai/providers/${p.id}/import-models`,
+      {
+        method: 'POST'
+      }
+    )
+    const parts: string[] = []
+    if (res.added.length) parts.push(`добавлены: ${res.added.join(', ')}`)
+    if (res.updated?.length) parts.push(`обновлён тип: ${res.updated.join(', ')}`)
+    statusMsg.value = parts.length
+      ? `${p.name}: ${parts.join('; ')}`
       : `${p.name}: новых моделей нет (доступны: ${res.available.join(', ')})`
     await loadAdminAI()
   } catch (err) {
@@ -282,8 +336,10 @@ function taskModelOptions(t: AITaskAssignment) {
   return models.value
     .filter((m) => m.active && m.capability === t.capability)
     .filter((m) => {
-      if (t.task === 'vision') return providerKindOf(m.provider_id) === 'cli_gateway'
-      return t.capability === 'chat' || !TEXT_TOOL_KINDS.includes(providerKindOf(m.provider_id))
+      const kind = providerKindOf(m.provider_id)
+      if (t.task === 'vision') return kind === 'cli_gateway'
+      if (t.capability === 'embedding') return !CLI_KINDS.includes(kind)
+      return t.capability === 'chat' || !TEXT_TOOL_KINDS.includes(kind)
     })
     .map((m) => ({ label: `${m.name} (${m.provider_name ?? ''})`, value: m.id }))
 }
@@ -303,31 +359,36 @@ async function saveTask(t: AITaskAssignment, modelId: number | null) {
 }
 
 async function saveProvider() {
-  await requestJSON('/api/v1/ai/providers', {
-    method: 'POST',
-    body: JSON.stringify(providerForm.value)
-  })
-  providerForm.value = {
-    name: '',
-    kind: 'openai_compat',
-    base_url: 'https://api.openai.com',
-    api_key: '',
-    active: true,
-    is_default: false,
-    timeout_seconds: 300
+  errorMsg.value = ''
+  statusMsg.value = ''
+  const isUpdate = providerForm.value.id > 0
+  try {
+    await requestJSON('/api/v1/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify(providerForm.value)
+    })
+    statusMsg.value = isUpdate ? 'Провайдер обновлён' : 'Провайдер добавлен'
+    resetProviderForm()
+    await loadAdminAI()
+  } catch (err) {
+    errorMsg.value = err instanceof ApiError ? err.message : 'Не удалось сохранить провайдера'
   }
-  await loadAdminAI()
 }
 
 async function saveModel() {
   if (!modelForm.value.provider_id || !modelForm.value.model_id.trim()) return
-  await requestJSON('/api/v1/ai/models', {
-    method: 'POST',
-    body: JSON.stringify(modelForm.value)
-  })
-  modelForm.value.model_id = ''
-  modelForm.value.name = ''
-  await loadAdminAI()
+  errorMsg.value = ''
+  try {
+    await requestJSON('/api/v1/ai/models', {
+      method: 'POST',
+      body: JSON.stringify(modelForm.value)
+    })
+    modelForm.value.model_id = ''
+    modelForm.value.name = ''
+    await loadAdminAI()
+  } catch (err) {
+    errorMsg.value = err instanceof ApiError ? err.message : 'Не удалось сохранить модель'
+  }
 }
 
 function openAccessModal(m: AIModel) {
@@ -381,8 +442,13 @@ const modelColumns: DataTableColumns<AIModel> = [
             type: 'error',
             ghost: true,
             onClick: async () => {
-              await requestJSON(`/api/v1/ai/models/${r.id}`, { method: 'DELETE' })
-              await loadAdminAI()
+              errorMsg.value = ''
+              try {
+                await requestJSON(`/api/v1/ai/models/${r.id}`, { method: 'DELETE' })
+                await loadAdminAI()
+              } catch (err) {
+                errorMsg.value = err instanceof ApiError ? err.message : 'Не удалось удалить модель'
+              }
             }
           },
           { default: () => 'Удалить' }
@@ -517,11 +583,16 @@ onMounted(() => {
             <NInput
               v-model:value="providerForm.api_key"
               type="password"
-              :placeholder="providerHint?.key ?? 'API Key'"
+              :placeholder="
+                providerForm.id > 0 && editingProviderHasKey
+                  ? 'Оставьте пустым, чтобы не менять'
+                  : (providerHint?.key ?? 'API Key')
+              "
               style="width: 220px"
             />
             <NInputNumber
               v-if="TEXT_TOOL_KINDS.includes(providerForm.kind)"
+              key="timeout"
               v-model:value="providerForm.timeout_seconds"
               :min="30"
               :step="30"
@@ -529,7 +600,10 @@ onMounted(() => {
             >
               <template #suffix>с</template>
             </NInputNumber>
-            <NButton type="primary" @click="saveProvider">Сохранить провайдера</NButton>
+            <NButton key="save" type="primary" @click="saveProvider">
+              {{ providerForm.id > 0 ? 'Обновить провайдера' : 'Сохранить провайдера' }}
+            </NButton>
+            <NButton v-if="providerForm.id > 0" key="cancel" @click="resetProviderForm">Отмена</NButton>
           </NSpace>
           <NAlert v-if="providerHint" type="info" style="margin-top: 8px">{{ providerHint.help }}</NAlert>
           <NSpace style="margin-top: 8px">
@@ -546,6 +620,25 @@ onMounted(() => {
               >
                 Загрузить модели
               </NButton>
+              <NButton text size="tiny" style="margin-left: 6px" @click="editProvider(p)">Изменить</NButton>
+              <NPopconfirm
+                positive-text="Удалить"
+                negative-text="Отмена"
+                @positive-click="deleteProvider(p)"
+              >
+                <template #trigger>
+                  <NButton
+                    text
+                    size="tiny"
+                    type="error"
+                    style="margin-left: 6px"
+                    :loading="deletingProviderId === p.id"
+                  >
+                    Удалить
+                  </NButton>
+                </template>
+                Удалить провайдера «{{ p.name }}» вместе со всеми его моделями?
+              </NPopconfirm>
             </NTag>
           </NSpace>
         </NCard>
@@ -586,8 +679,8 @@ onMounted(() => {
             />
           </div>
           <div class="task-hint">
-            Без назначения берётся модель, отмеченная «по умолчанию» для своей возможности. Консольные агенты и шлюз
-            подходят только для текстовых задач.
+            Без назначения берётся модель, отмеченная «по умолчанию» для своей возможности. Консольные агенты подходят
+            только для текстовых задач, шлюз — для текстовых задач, анализа схем и эмбеддингов.
           </div>
         </NCard>
 
