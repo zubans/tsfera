@@ -1154,6 +1154,10 @@ func (h *Handler) legacyGetContractor(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) legacyContractorSelects(w http.ResponseWriter, r *http.Request) {
 	ac := legacyAuth(r)
+	if ac != nil {
+		// Как в PHP ContractorController::actionSelects: выбор адресов и телефонов доступен для любого найденного контрагента.
+		ac.Permissions["crm.contractor.view_all"] = true
+	}
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1384,6 +1388,10 @@ func (h *Handler) legacyCreateEquipment(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) legacyEquipmentsByAddress(w http.ResponseWriter, r *http.Request) {
 	ac := legacyAuth(r)
+	if ac != nil {
+		// Как в PHP EquipmentController::actionSelectByAddressId: выбор оборудования по адресу доступен при создании заявки.
+		ac.Permissions["crm.contractor.view_all"] = true
+	}
 	addrID, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)

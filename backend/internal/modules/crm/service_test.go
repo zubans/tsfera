@@ -2039,10 +2039,10 @@ func TestLegacyMobileRoutesAndCleanupOldNotifications(t *testing.T) {
 	}}, nil)
 	r77 := chi.NewRouter()
 	hEng77.Mount(r77)
-	reqDenied := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/ref/contractor/selects/%d", c.ID), nil)
+	reqDenied := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/ref/contractor/%d", c.ID), nil)
 	recDenied := httptest.NewRecorder()
 	r77.ServeHTTP(recDenied, reqDenied)
 	if recDenied.Code != http.StatusForbidden {
-		t.Fatalf("eng77 expected 403 on contractor selects outside ±3d, got %d", recDenied.Code)
+		t.Fatalf("eng77 expected 403 on contractor card outside ±3d, got %d", recDenied.Code)
 	}
 }
