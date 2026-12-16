@@ -1149,6 +1149,8 @@ onMounted(async () => {
               <a
                 v-if="selectedEvent.address_text"
                 :href="navigatorHref(selectedEvent.address_text)"
+                target="_blank"
+                rel="noopener noreferrer"
                 class="contact-link"
               >
                 {{ selectedEvent.address_text }}

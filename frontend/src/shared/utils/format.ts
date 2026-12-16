@@ -41,7 +41,7 @@ export function phoneHref(raw: string): string {
 export function navigatorHref(address: string): string {
   const trimmed = (address || '').trim()
   if (!trimmed) return ''
-  return `yandexnavi://map_search?text=${encodeURIComponent(trimmed)}`
+  return `https://yandex.ru/maps/?text=${encodeURIComponent(trimmed)}`
 }
 
 export function formatDurationSec(sec?: number | null): string {
