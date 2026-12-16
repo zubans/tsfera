@@ -965,6 +965,10 @@ func (h *Handler) legacyUpdateContract(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) legacyContractors(w http.ResponseWriter, r *http.Request) {
 	ac := legacyAuth(r)
+	if ac != nil {
+		// Как в PHP ContractorController::actionSearch: поиск контрагентов при создании заявки идёт по всей базе.
+		ac.Permissions["crm.contractor.view_all"] = true
+	}
 	limit, offset := parseLimitOffset(r)
 	q := legacyQueryParam(r)
 	items, _, err := h.svc.SearchContractors(r.Context(), ac, q, limit, offset)
