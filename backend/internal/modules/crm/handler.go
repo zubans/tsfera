@@ -192,6 +192,9 @@ func (h *Handler) Mount(r chi.Router) {
 		mr.NotFound(legacyNotFound)
 		mr.MethodNotAllowed(legacyNotFound)
 
+		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/v2/doc/application-for-technical-work", h.legacyApplications)
+		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/v2/doc/application-for-technical-work/{id}", h.legacyGetApplication)
+
 		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/doc/application-for-technical-work", h.legacyApplications)
 		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/doc/application-for-technical-work/{id}", h.legacyGetApplication)
 		mr.With(platform.RequireLegacyPermission("crm.application.create")).Post("/doc/application-for-technical-work", h.legacyCreateApplication)
@@ -216,6 +219,10 @@ func (h *Handler) Mount(r chi.Router) {
 		mr.With(platform.RequireLegacyPermission("crm.contract.update")).Post("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
 		mr.With(platform.RequireLegacyPermission("crm.contract.update")).Put("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
 
+		mr.Get("/doc/call", h.legacyCalls)
+		mr.Get("/doc/get-call-record", h.legacyGetCallRecord)
+		mr.Get("/doc/get-test-call-record", h.legacyGetCallRecord)
+
 		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor", h.legacyContractors)
 		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor/{id}", h.legacyGetContractor)
 		mr.With(platform.RequireLegacyPermission("crm.contractor.create")).Post("/ref/contractor", h.legacyCreateContractor)
@@ -224,18 +231,21 @@ func (h *Handler) Mount(r chi.Router) {
 		mr.With(platform.RequireLegacyPermission("crm.address.create")).Post("/ref/contractor/{id}/addresses", h.legacySyncContractorAddresses)
 		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor/selects/{id}", h.legacyContractorSelects)
 
-		mr.With(platform.RequireLegacyPermission("crm.address.view")).Get("/ref/address", h.legacyAddresses)
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/equipment", h.legacyEquipments)
+		mr.Get("/ref/address", h.legacyAddresses)
+		mr.Get("/ref/equipment", h.legacyEquipments)
 		mr.With(platform.RequireLegacyPermission("crm.equipment.create")).Post("/ref/equipment", h.legacyCreateEquipment)
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/equipment/select-by-address-id/{id}", h.legacyEquipmentsByAddress)
+		mr.Get("/ref/equipment/select-by-address-id/{id}", h.legacyEquipmentsByAddress)
 		mr.With(platform.RequireLegacyPermission("crm.address.update")).Post("/ref/equipment/update-by-address/{id}", h.legacySyncEquipmentByAddress)
 		mr.With(platform.RequireLegacyPermission("crm.address.update")).Put("/ref/equipment/update-by-address/{id}", h.legacySyncEquipmentByAddress)
 		mr.With(platform.RequireLegacyPermission("crm.address.update")).Post("/ref/equipment/{id}", h.legacySyncEquipmentByAddress)
 
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/manufacturer", h.legacyRefByKind(RefKindManufacturer))
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/type-equipment", h.legacyRefByKind(RefKindEquipmentType))
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/type-of-job", h.legacyRefByKind(RefKindWorkType))
-		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/special-note", h.legacyRefByKind(RefKindSpecialNote))
+		mr.Get("/ref/manufacturer", h.legacyRefByKind(RefKindManufacturer))
+		mr.Get("/ref/type-equipment", h.legacyRefByKind(RefKindEquipmentType))
+		mr.Get("/ref/type-of-job", h.legacyRefByKind(RefKindWorkType))
+		mr.Get("/ref/special-note", h.legacyRefByKind(RefKindSpecialNote))
+		mr.Get("/ref/traffic-source", h.legacyTrafficSources)
+		mr.Get("/ref/users", h.legacyUsers)
+		mr.Get("/ref/user/{id}", h.legacyGetUser)
 		mr.Get("/ref/sip-account/select-with-user-name", h.legacySipUsersSelect)
 
 		mr.Get("/enum/work-types", h.legacyEnumWorkTypes)
