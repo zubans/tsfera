@@ -275,6 +275,27 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 		addressID = &aid
 	}
 
+	executors := make([]legacyIDName, 0, len(app.ExecutorIDs))
+	for i, eid := range app.ExecutorIDs {
+		name := ""
+		if i < len(app.ExecutorNames) {
+			name = app.ExecutorNames[i]
+		}
+		executors = append(executors, legacyIDName{ID: eid, Name: name})
+	}
+
+	trafficSourceName := ""
+	if app.TrafficSourceID != nil {
+		if sources, err := h.svc.ListTrafficSources(ctx, false); err == nil {
+			for _, ts := range sources {
+				if ts.ID == *app.TrafficSourceID {
+					trafficSourceName = ts.Name
+					break
+				}
+			}
+		}
+	}
+
 	item := map[string]any{
 		"id":                 app.ID,
 		"number":             legacyNumberStr(app.Number),
@@ -292,6 +313,12 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 		"phones":             phones,
 		"types_of_job":       typesOfJob,
 		"icons":              icons,
+		"traffic_source_id":  app.TrafficSourceID,
+		"traffic_source":     trafficSourceName,
+		"planned_sum":        app.PlannedSum,
+		"executor":           app.EngineerName,
+		"executor_id":        app.EngineerID,
+		"executors":          executors,
 	}
 
 	if includeSingleFields {
@@ -360,7 +387,16 @@ func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if f.EngineerID == nil && ac != nil && app.EngineerID != ac.UserID && !app.IsDuty {
-			continue
+			isCoExec := false
+			for _, eid := range app.ExecutorIDs {
+				if eid == ac.UserID {
+					isCoExec = true
+					break
+				}
+			}
+			if !isCoExec {
+				continue
+			}
 		}
 		out = append(out, h.buildLegacyApplicationItem(r.Context(), ac, app, false))
 	}
@@ -1425,4 +1461,77 @@ func (h *Handler) legacyEnumCallTypesOfAppeal(w http.ResponseWriter, r *http.Req
 		out = append(out, map[string]any{"id": opt.ID, "name": opt.Label})
 	}
 	platform.WriteLegacyOK(w, out)
+}
+
+// --- Calls (/api/doc/call, /api/doc/get-call-record) ---
+
+func (h *Handler) legacyCalls(w http.ResponseWriter, r *http.Request) {
+	platform.WriteLegacyOK(w, []any{})
+}
+
+func (h *Handler) legacyGetCallRecord(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.WriteHeader(http.StatusOK)
+}
+
+// --- Traffic Sources & Users (/api/ref/traffic-source, /api/ref/users, /api/ref/user/{id}) ---
+
+func (h *Handler) legacyTrafficSources(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(legacyQueryParam(r))
+	if q == "" {
+		platform.WriteLegacyOK(w, []any{})
+		return
+	}
+	items, err := h.svc.ListTrafficSources(r.Context(), true)
+	if err != nil {
+		writeLegacyResult(w, http.StatusOK, nil, err)
+		return
+	}
+	out := make([]legacyIDName, 0, len(items))
+	for _, it := range items {
+		if !strings.Contains(strings.ToLower(it.Name), q) {
+			continue
+		}
+		out = append(out, legacyIDName{ID: it.ID, Name: it.Name})
+	}
+	platform.WriteLegacyOK(w, out)
+}
+
+func (h *Handler) legacyUsers(w http.ResponseWriter, r *http.Request) {
+	if h.svc.users == nil {
+		platform.WriteLegacyOK(w, []any{})
+		return
+	}
+	workers, err := h.svc.users.ListActiveWorkers(r.Context(), false, false, nil)
+	if err != nil {
+		writeLegacyResult(w, http.StatusOK, nil, err)
+		return
+	}
+	q := strings.ToLower(legacyQueryParam(r))
+	out := make([]legacyIDName, 0, len(workers))
+	for _, u := range workers {
+		if q != "" && !strings.Contains(strings.ToLower(u.FullName), q) {
+			continue
+		}
+		out = append(out, legacyIDName{ID: u.ID, Name: u.FullName})
+	}
+	platform.WriteLegacyOK(w, out)
+}
+
+func (h *Handler) legacyGetUser(w http.ResponseWriter, r *http.Request) {
+	id, err := parseIDParam(r, "id")
+	if err != nil {
+		writeLegacyResult(w, http.StatusBadRequest, nil, err)
+		return
+	}
+	if h.svc.users == nil {
+		platform.WriteLegacyError(w, http.StatusNotFound, "Пользователь не найден.")
+		return
+	}
+	u, err := h.svc.users.GetUserBrief(r.Context(), id)
+	if err != nil || u == nil {
+		platform.WriteLegacyError(w, http.StatusNotFound, "Пользователь не найден.")
+		return
+	}
+	platform.WriteLegacyOK(w, legacyIDName{ID: u.ID, Name: u.FullName})
 }
