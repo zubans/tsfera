@@ -28,6 +28,24 @@ func legacyNotFound(w http.ResponseWriter, r *http.Request) {
 	platform.WriteLegacyError(w, http.StatusNotFound, "Method not found")
 }
 
+// legacyAuth возвращает AuthContext для legacy мобильного API с базовыми правами инженера
+// (как в PHP BaseController с roles => ['@']), сохраняя ограничение ±3 дней по контрагентам.
+func legacyAuth(r *http.Request) *platform.AuthContext {
+	ac, ok := platform.AuthFromContext(r.Context())
+	if !ok || ac == nil {
+		return nil
+	}
+	perms := make(map[string]bool, len(ac.Permissions)+2)
+	for k, v := range ac.Permissions {
+		perms[k] = v
+	}
+	perms["crm.contractor.view"] = true
+	perms["crm.application.close"] = true
+	clone := *ac
+	clone.Permissions = perms
+	return &clone
+}
+
 func (h *Handler) parseLegacyDateTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -356,7 +374,7 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 }
 
 func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	limit, offset := parseLimitOffset(r)
 	f := ApplicationFilter{
 		EngineerID: parseOptionalInt64(r.URL.Query().Get("engineer_id")),
@@ -418,7 +436,7 @@ func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) legacyGetApplication(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -745,7 +763,7 @@ func (h *Handler) decodeLegacyCertificateInput(ctx context.Context, ac *platform
 }
 
 func (h *Handler) legacyCreateCertificate(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	in, err := h.decodeLegacyCertificateInput(r.Context(), ac, r)
 	if err != nil {
 		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
@@ -763,7 +781,7 @@ func (h *Handler) legacyCreateCertificate(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) legacyUpdateCertificate(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -946,7 +964,7 @@ func (h *Handler) legacyUpdateContract(w http.ResponseWriter, r *http.Request) {
 // --- Contractors (/api/ref/contractor) ---
 
 func (h *Handler) legacyContractors(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	limit, offset := parseLimitOffset(r)
 	q := legacyQueryParam(r)
 	items, _, err := h.svc.SearchContractors(r.Context(), ac, q, limit, offset)
@@ -977,7 +995,7 @@ func (h *Handler) legacyContractors(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) legacyGetContractor(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1108,7 +1126,7 @@ func (h *Handler) legacyGetContractor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) legacyContractorSelects(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1154,7 +1172,7 @@ func (h *Handler) legacyCreateContractor(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) legacyUpdateContractor(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1219,7 +1237,7 @@ func (h *Handler) legacyUpdateContractor(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) legacySyncContractorAddresses(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	contractorID, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1338,7 +1356,7 @@ func (h *Handler) legacyCreateEquipment(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) legacyEquipmentsByAddress(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	addrID, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
@@ -1367,7 +1385,7 @@ func (h *Handler) legacyEquipmentsByAddress(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *Handler) legacySyncEquipmentByAddress(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
+	ac := legacyAuth(r)
 	addrID, err := parseIDParam(r, "id")
 	if err != nil {
 		writeLegacyResult(w, http.StatusBadRequest, nil, err)
