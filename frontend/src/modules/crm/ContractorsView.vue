@@ -722,7 +722,12 @@ onMounted(async () => {
 
               <NCard v-for="addr in selected.addresses" :key="addr.id" size="small">
                 <template #header>
-                  <a :href="navigatorHref(addr.address)" class="contact-link">{{ addr.address }}</a>
+                  <a
+                    :href="navigatorHref(addr.address)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="contact-link"
+                  >{{ addr.address }}</a>
                 </template>
                 <template #header-extra>
                   <NSpace :size="4">

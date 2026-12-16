@@ -63,13 +63,13 @@ describe('format helpers', () => {
     expect(formatPhoneRU('123')).toBe('123')
   })
 
-  it('builds tel: and yandexnavi:// links for phone numbers and addresses', () => {
+  it('builds tel: and yandex maps universal links for phone numbers and addresses', () => {
     expect(phoneHref('9991234567')).toBe('tel:+79991234567')
     expect(phoneHref('8 (999) 123-45-67')).toBe('tel:+79991234567')
     expect(phoneHref('+7 999 123-45-67')).toBe('tel:+79991234567')
     expect(phoneHref('')).toBe('')
     expect(navigatorHref('г. Москва, ул. Ленина, д. 1')).toBe(
-      `yandexnavi://map_search?text=${encodeURIComponent('г. Москва, ул. Ленина, д. 1')}`
+      `https://yandex.ru/maps/?text=${encodeURIComponent('г. Москва, ул. Ленина, д. 1')}`
     )
     expect(navigatorHref('   ')).toBe('')
   })
