@@ -192,4 +192,37 @@ func TestLegacyPHPMobileAPIContract(t *testing.T) {
 	if recUsers.Code != http.StatusOK {
 		t.Fatalf("GET /api/ref/users status = %d", recUsers.Code)
 	}
+
+	// 8. Full engineer flow with ZERO RBAC permissions (like mobile engineer login)
+	eng := &platform.AuthContext{UserID: 55, Permissions: map[string]bool{}}
+	engApp, _ := svc.CreateApplication(ctx, admin, Application{
+		ContractorID:     c.ID,
+		AddressID:        addr.ID,
+		EngineerID:       55,
+		PlanDatetimeFrom: svc.now(),
+		PlanDatetimeTo:   svc.now().Add(2 * 3600 * 1e9),
+	})
+	hEng := NewHandler(svc, staticAuthorizer{ac: eng}, nil)
+	rEng := chi.NewRouter()
+	hEng.Mount(rEng)
+	for _, path := range []string{
+		"/api/ref/type-of-job",
+		"/api/ref/special-note",
+		"/api/ref/users",
+		"/api/enum/payment-option",
+		"/api/enum/maintenance-contract-category",
+		"/api/v2/doc/application-for-technical-work?date=" + svc.now().Format("2006-01-02") + "&mode=day",
+		fmt.Sprintf("/api/v2/doc/application-for-technical-work/%d", engApp.ID),
+		"/api/ref/contractor?query=Иванов",
+		fmt.Sprintf("/api/ref/contractor/%d", c.ID),
+		fmt.Sprintf("/api/ref/contractor/selects/%d", c.ID),
+		"/api/ref/equipment?query=Luna",
+		fmt.Sprintf("/api/ref/equipment/select-by-address-id/%d", addr.ID),
+	} {
+		recE := httptest.NewRecorder()
+		rEng.ServeHTTP(recE, httptest.NewRequest(http.MethodGet, path, nil))
+		if recE.Code != http.StatusOK {
+			t.Fatalf("engineer GET %s expected 200, got %d: %s", path, recE.Code, recE.Body.String())
+		}
+	}
 }
