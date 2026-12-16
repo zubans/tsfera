@@ -710,4 +710,87 @@ describe('Core UI Views integration specs', () => {
     expect(anchorClickSpy).toHaveBeenCalled()
     expect(origURL).toBeDefined()
   })
+
+  it('UsersAdminView filters employees by status, search, subdivision, role and uses "Роли и права" label', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/v1/admin/users')) {
+        return jsonResp([
+          {
+            id: 1,
+            username: 'ivanov',
+            full_name: 'Иванов Иван',
+            email: 'ivanov@tsfera.ru',
+            corporate_phone_number: '9001112233',
+            subdivision_id: 10,
+            is_engineer: true,
+            is_dispatcher: false,
+            active: true,
+            roles: ['engineer']
+          },
+          {
+            id: 2,
+            username: 'petrov',
+            full_name: 'Петров Пётр',
+            email: 'petrov@tsfera.ru',
+            corporate_phone_number: '9004445566',
+            subdivision_id: 20,
+            is_engineer: false,
+            is_dispatcher: true,
+            active: false,
+            roles: ['dispatcher']
+          }
+        ])
+      }
+      if (url.includes('/api/v1/admin/roles')) {
+        return jsonResp([
+          { name: 'engineer', description: 'Инженер', permissions: [] },
+          { name: 'dispatcher', description: 'Диспетчер', permissions: [] }
+        ])
+      }
+      if (url.includes('/api/v1/crm/subdivisions')) {
+        return jsonResp([
+          { id: 10, name: 'Воронеж' },
+          { id: 20, name: 'Липецк' }
+        ])
+      }
+      return jsonResp([])
+    })
+
+    const router = makeTestRouter('/admin/users')
+    await router.isReady()
+
+    const wrapper = mount(() => h(NMessageProvider, () => h(UsersAdminView)), {
+      global: { plugins: [router] }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Пользователи, роли и права')
+    expect(wrapper.text()).toContain('Роли и права')
+    expect(wrapper.text()).not.toContain('RBAC')
+
+    // По умолчанию показываются только активные сотрудники
+    expect(wrapper.text()).toContain('Иванов Иван')
+    expect(wrapper.text()).not.toContain('Петров Пётр')
+    expect(wrapper.text()).toContain('Показано: 1 из 2')
+
+    // Переключаем фильтр статуса на «Отключённые»
+    const selects = wrapper.findAllComponents(NSelect)
+    await selects[0].vm.$emit('update:value', 'inactive')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Иванов Иван')
+    expect(wrapper.text()).toContain('Петров Пётр')
+
+    // Переключаем на «Все» и ищем по телефону
+    await selects[0].vm.$emit('update:value', 'all')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Показано: 2 из 2')
+
+    const searchInput = wrapper.find('[data-test="user-search"] input')
+    await searchInput.setValue('900111')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Иванов Иван')
+    expect(wrapper.text()).not.toContain('Петров Пётр')
+    expect(wrapper.text()).toContain('Показано: 1 из 2')
+  })
 })

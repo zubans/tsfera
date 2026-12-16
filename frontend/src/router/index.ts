@@ -113,7 +113,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/admin/users',
     name: 'admin-users',
-    meta: { perm: 'admin.user.view', title: 'Пользователи и RBAC' },
+    meta: { perm: 'admin.user.view', title: 'Пользователи и права' },
     component: () => import('@/modules/users/UsersAdminView.vue')
   },
   {
