@@ -1138,8 +1138,11 @@ func (s *Service) CompleteApplication(ctx context.Context, auth *platform.AuthCo
 }
 
 func (s *Service) validateApplicationSlot(ctx context.Context, app *Application, excludeID *int64) error {
-	if app.ContractorID <= 0 || app.AddressID <= 0 || app.EngineerID <= 0 {
+	if !app.IsDuty && (app.ContractorID <= 0 || app.AddressID <= 0 || app.EngineerID <= 0) {
 		return platform.NewValidation("Укажите контрагента, адрес и инженера", nil)
+	}
+	if app.IsDuty && app.EngineerID <= 0 {
+		return platform.NewValidation("Укажите инженера", nil)
 	}
 	if app.PlannedSum < 0 {
 		return platform.NewValidation("Плановая сумма не может быть отрицательной", map[string]string{"planned_sum": "Неверное значение"})

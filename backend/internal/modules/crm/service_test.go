@@ -2001,7 +2001,7 @@ func TestLegacyMobileRoutesAndCleanupOldNotifications(t *testing.T) {
 		PlanDatetimeFrom: now, PlanDatetimeTo: now.Add(time.Hour),
 	})
 
-	attachBody := fmt.Sprintf(`{"equipment_id":%d,"serial_number":"SN-M1"}`, eq.ID)
+	attachBody := fmt.Sprintf(`[{"equipment_id":%d,"serial_number":"SN-M1"}]`, eq.ID)
 	attachReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/ref/equipment/update-by-address/%d", addr.ID), bytes.NewBufferString(attachBody))
 	attachRec := httptest.NewRecorder()
 	r.ServeHTTP(attachRec, attachReq)

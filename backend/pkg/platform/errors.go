@@ -93,6 +93,39 @@ type LegacyAPIEnvelope struct {
 	Errors any `json:"errors"`
 }
 
+// LegacyDateTimeFormat — формат даты-времени legacy PHP API ("Y-m-d H:i:s").
+const LegacyDateTimeFormat = "2006-01-02 15:04:05"
+
+// LegacyDateFormat — формат даты legacy PHP API ("Y-m-d").
+const LegacyDateFormat = "2006-01-02"
+
+// WriteLegacyOK отправляет успешный ответ в формате legacy PHP API: {"data": ..., "errors": []}.
+func WriteLegacyOK(w http.ResponseWriter, data any) {
+	if data == nil {
+		data = []any{}
+	}
+	WriteJSON(w, http.StatusOK, LegacyAPIEnvelope{
+		Data:   data,
+		Errors: []any{},
+	})
+}
+
+// WriteLegacyError отправляет ошибку в формате legacy PHP API: {"data": [], "errors": [...]}.
+func WriteLegacyError(w http.ResponseWriter, status int, msg string) {
+	WriteJSON(w, status, LegacyAPIEnvelope{
+		Data:   []any{},
+		Errors: []string{msg},
+	})
+}
+
+// WriteLegacyValidationErrors отправляет ошибки валидации в формате Yii2: HTTP 200, {"data": [], "errors": {"field": ["msg"]}}.
+func WriteLegacyValidationErrors(w http.ResponseWriter, fieldErrors map[string][]string) {
+	WriteJSON(w, http.StatusOK, LegacyAPIEnvelope{
+		Data:   []any{},
+		Errors: fieldErrors,
+	})
+}
+
 // HTTPStatusForError определяет HTTP-код для доменной ошибки.
 func HTTPStatusForError(err error) int {
 	switch {
