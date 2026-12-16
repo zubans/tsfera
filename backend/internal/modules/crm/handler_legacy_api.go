@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -181,8 +182,27 @@ type legacyAppIcons struct {
 	Warning     bool `json:"warning"`
 }
 
-func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.AuthContext, app Application, includeSingleFields bool) map[string]any {
+type legacyAppLookup struct {
+	workTypeByName    map[string]int64
+	trafficSourceByID map[int64]string
+}
+
+func (h *Handler) loadLegacyAppLookup(ctx context.Context) legacyAppLookup {
 	_, workTypeByName := h.refMapByKind(ctx, RefKindWorkType)
+	tsByID := map[int64]string{}
+	if sources, err := h.svc.ListTrafficSources(ctx, false); err == nil {
+		for _, ts := range sources {
+			tsByID[ts.ID] = ts.Name
+		}
+	}
+	return legacyAppLookup{
+		workTypeByName:    workTypeByName,
+		trafficSourceByID: tsByID,
+	}
+}
+
+func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.AuthContext, app Application, includeSingleFields bool, lookup legacyAppLookup) map[string]any {
+	workTypeByName := lookup.workTypeByName
 
 	equipments := make([]legacyEquipmentRef, 0, len(app.EquipmentIDs))
 	if app.AddressID > 0 {
@@ -286,14 +306,7 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 
 	trafficSourceName := ""
 	if app.TrafficSourceID != nil {
-		if sources, err := h.svc.ListTrafficSources(ctx, false); err == nil {
-			for _, ts := range sources {
-				if ts.ID == *app.TrafficSourceID {
-					trafficSourceName = ts.Name
-					break
-				}
-			}
-		}
+		trafficSourceName = lookup.trafficSourceByID[*app.TrafficSourceID]
 	}
 
 	item := map[string]any{
@@ -381,6 +394,7 @@ func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
 		writeLegacyResult(w, http.StatusOK, nil, err)
 		return
 	}
+	lookup := h.loadLegacyAppLookup(r.Context())
 	out := make([]map[string]any, 0, len(items))
 	for _, app := range items {
 		if app.Status == StatusFailed {
@@ -398,7 +412,7 @@ func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		out = append(out, h.buildLegacyApplicationItem(r.Context(), ac, app, false))
+		out = append(out, h.buildLegacyApplicationItem(r.Context(), ac, app, false, lookup))
 	}
 	platform.WriteLegacyOK(w, out)
 }
@@ -415,7 +429,8 @@ func (h *Handler) legacyGetApplication(w http.ResponseWriter, r *http.Request) {
 		writeLegacyResult(w, http.StatusOK, nil, err)
 		return
 	}
-	platform.WriteLegacyOK(w, h.buildLegacyApplicationItem(r.Context(), ac, *app, true))
+	lookup := h.loadLegacyAppLookup(r.Context())
+	platform.WriteLegacyOK(w, h.buildLegacyApplicationItem(r.Context(), ac, *app, true, lookup))
 }
 
 type legacyApplicationInput struct {
@@ -1515,6 +1530,9 @@ func (h *Handler) legacyUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, legacyIDName{ID: u.ID, Name: u.FullName})
 	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
 	platform.WriteLegacyOK(w, out)
 }
 

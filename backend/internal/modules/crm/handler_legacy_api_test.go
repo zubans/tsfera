@@ -165,4 +165,31 @@ func TestLegacyPHPMobileAPIContract(t *testing.T) {
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown /api route, got %d: %s", rec404.Code, rec404.Body.String())
 	}
+
+	// 7. v2 applications, call, traffic-source, users endpoints
+	recV2 := httptest.NewRecorder()
+	r.ServeHTTP(recV2, httptest.NewRequest(http.MethodGet, "/api/v2/doc/application-for-technical-work?date=2026-11-13&mode=day", nil))
+	if recV2.Code != http.StatusOK {
+		t.Fatalf("GET v2 applications status = %d, body = %s", recV2.Code, recV2.Body.String())
+	}
+	recCall := httptest.NewRecorder()
+	r.ServeHTTP(recCall, httptest.NewRequest(http.MethodGet, "/api/doc/call?contractorId=1", nil))
+	if recCall.Code != http.StatusOK {
+		t.Fatalf("GET /api/doc/call status = %d", recCall.Code)
+	}
+	recAudio := httptest.NewRecorder()
+	r.ServeHTTP(recAudio, httptest.NewRequest(http.MethodGet, "/api/doc/get-call-record?extTrackingId=1", nil))
+	if recAudio.Code != http.StatusOK || recAudio.Header().Get("Content-Type") != "audio/mpeg" {
+		t.Fatalf("GET /api/doc/get-call-record status=%d ct=%q", recAudio.Code, recAudio.Header().Get("Content-Type"))
+	}
+	recTS := httptest.NewRecorder()
+	r.ServeHTTP(recTS, httptest.NewRequest(http.MethodGet, "/api/ref/traffic-source?query=yandex", nil))
+	if recTS.Code != http.StatusOK {
+		t.Fatalf("GET /api/ref/traffic-source status = %d", recTS.Code)
+	}
+	recUsers := httptest.NewRecorder()
+	r.ServeHTTP(recUsers, httptest.NewRequest(http.MethodGet, "/api/ref/users", nil))
+	if recUsers.Code != http.StatusOK {
+		t.Fatalf("GET /api/ref/users status = %d", recUsers.Code)
+	}
 }
