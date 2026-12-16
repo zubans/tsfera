@@ -380,7 +380,7 @@ const menuOptions = computed<MenuOption[]>(() => {
     opts.push({ label: 'ИИ: Поиск, Генерация, Модели', key: '/ai' })
   }
   if (auth.hasPerm('admin.user.view')) {
-    opts.push({ label: 'Пользователи и RBAC', key: '/admin/users' })
+    opts.push({ label: 'Пользователи и права', key: '/admin/users' })
   }
   return opts
 })

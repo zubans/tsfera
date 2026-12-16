@@ -119,6 +119,35 @@ async function copyText(text: string, label: string) {
 }
 
 const message = useMessage()
+const userSearch = ref('')
+const userStatusFilter = ref<'active' | 'inactive' | 'all'>('active')
+const userSubdivisionFilter = ref<number | null>(null)
+const userRoleFilter = ref<string | null>(null)
+const userStatusOptions = [
+  { label: 'Активные', value: 'active' },
+  { label: 'Отключённые', value: 'inactive' },
+  { label: 'Все', value: 'all' }
+]
+const subdivisionOptions = computed(() => subdivisions.value.map((s) => ({ label: s.name, value: s.id })))
+const roleOptions = computed(() => roles.value.map((r) => ({ label: r.name, value: r.name })))
+const visibleUsers = computed(() => {
+  const q = userSearch.value.trim().toLowerCase()
+  return users.value.filter((u) => {
+    if (userStatusFilter.value === 'active' && !u.active) return false
+    if (userStatusFilter.value === 'inactive' && u.active) return false
+    if (userSubdivisionFilter.value !== null && u.subdivision_id !== userSubdivisionFilter.value) return false
+    if (userRoleFilter.value !== null && !(u.roles || []).includes(userRoleFilter.value)) return false
+    if (!q) return true
+    return (
+      (u.full_name || '').toLowerCase().includes(q) ||
+      (u.username || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.corporate_phone_number || '').toLowerCase().includes(q) ||
+      String(u.id) === q
+    )
+  })
+})
+
 const roleModalOpen = ref(false)
 const roleEditorMode = ref<'create' | 'clone' | 'edit'>('edit')
 const roleEditorRole = ref<Role | null>(null)
@@ -405,7 +434,7 @@ const userColumns: DataTableColumns<User> = [
 <template>
   <NSpace vertical :size="12">
     <div style="display: flex; justify-content: space-between; align-items: center">
-      <h2 style="margin: 0">Пользователи, роли RBAC и токены доступа</h2>
+      <h2 style="margin: 0">Пользователи, роли и права</h2>
       <NSpace>
         <NButton type="primary" @click="openCreateUser">+ Новый сотрудник</NButton>
         <NButton secondary @click="tokenModalOpen = true">+ API-токен</NButton>
@@ -416,10 +445,50 @@ const userColumns: DataTableColumns<User> = [
 
     <NTabs type="line" animated>
       <NTabPane name="users" tab="Сотрудники">
-        <NDataTable :columns="userColumns" :data="users" :pagination="{ pageSize: 20 }" />
+        <NSpace vertical :size="12">
+          <NSpace align="center" wrap :size="8">
+            <NInput
+              v-model:value="userSearch"
+              clearable
+              size="small"
+              placeholder="Поиск по ФИО, логину, телефону, email"
+              style="width: 280px"
+              data-test="user-search"
+            />
+            <NSelect
+              v-model:value="userStatusFilter"
+              size="small"
+              :options="userStatusOptions"
+              style="width: 150px"
+              data-test="user-status-filter"
+            />
+            <NSelect
+              v-model:value="userSubdivisionFilter"
+              clearable
+              size="small"
+              placeholder="Подразделение"
+              :options="subdivisionOptions"
+              style="width: 200px"
+              data-test="user-subdivision-filter"
+            />
+            <NSelect
+              v-model:value="userRoleFilter"
+              clearable
+              size="small"
+              placeholder="Роль"
+              :options="roleOptions"
+              style="width: 180px"
+              data-test="user-role-filter"
+            />
+            <span style="font-size: 12px; color: #64748b">
+              Показано: {{ visibleUsers.length }} из {{ users.length }}
+            </span>
+          </NSpace>
+          <NDataTable :columns="userColumns" :data="visibleUsers" :pagination="{ pageSize: 20 }" />
+        </NSpace>
       </NTabPane>
 
-      <NTabPane name="roles" tab="Роли и разрешения RBAC">
+      <NTabPane name="roles" tab="Роли и права">
         <NSpace vertical>
           <NSpace align="center" justify="space-between">
             <NInput v-model:value="roleSearch" clearable size="small" placeholder="Поиск роли" style="width: 260px" />
