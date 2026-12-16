@@ -332,6 +332,16 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 		trafficSourceName = lookup.trafficSourceByID[*app.TrafficSourceID]
 	}
 
+	var wwFrom, wwTo *string
+	if app.WorkWindowFrom != nil && !app.WorkWindowFrom.IsZero() {
+		s := h.formatLegacyDateTime(*app.WorkWindowFrom)
+		wwFrom = &s
+	}
+	if app.WorkWindowTo != nil && !app.WorkWindowTo.IsZero() {
+		s := h.formatLegacyDateTime(*app.WorkWindowTo)
+		wwTo = &s
+	}
+
 	item := map[string]any{
 		"id":                 app.ID,
 		"number":             legacyNumberStr(app.Number),
@@ -342,6 +352,8 @@ func (h *Handler) buildLegacyApplicationItem(ctx context.Context, ac *platform.A
 		"comment":            app.Comment,
 		"date_from":          h.formatLegacyDateTime(app.PlanDatetimeFrom),
 		"date_to":            h.formatLegacyDateTime(app.PlanDatetimeTo),
+		"work_window_from":   wwFrom,
+		"work_window_to":     wwTo,
 		"status":             app.Status.Label(),
 		"is_duty":            app.IsDuty,
 		"is_own_subdivision": isOwnSubdivision,
