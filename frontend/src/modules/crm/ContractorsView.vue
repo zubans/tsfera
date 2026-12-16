@@ -24,7 +24,7 @@ import {
   type DataTableColumns
 } from 'naive-ui'
 import { requestJSON, ApiError } from '@/shared/api/http'
-import { formatPhoneRU, formatDateTime } from '@/shared/utils/format'
+import { formatPhoneRU, formatDateTime, phoneHref, navigatorHref } from '@/shared/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import type {
   Contractor,
@@ -675,7 +675,8 @@ onMounted(async () => {
               <div>
                 <strong>Телефоны:</strong>
                 <div v-for="(p, idx) in selected.phones" :key="idx">
-                  {{ formatPhoneRU(p.phone) }} <span v-if="p.note" class="muted">({{ p.note }})</span>
+                  <a :href="phoneHref(p.phone)" class="contact-link">{{ formatPhoneRU(p.phone) }}</a>
+                  <span v-if="p.note" class="muted"> ({{ p.note }})</span>
                 </div>
               </div>
               <div v-if="selected.emails?.length">
@@ -720,7 +721,9 @@ onMounted(async () => {
               </NSpace>
 
               <NCard v-for="addr in selected.addresses" :key="addr.id" size="small">
-                <template #header>{{ addr.address }}</template>
+                <template #header>
+                  <a :href="navigatorHref(addr.address)" class="contact-link">{{ addr.address }}</a>
+                </template>
                 <template #header-extra>
                   <NSpace :size="4">
                     <NButton size="tiny" secondary @click="checkAddressSubscription(addr.id)">Подписка</NButton>
@@ -1052,5 +1055,12 @@ onMounted(async () => {
   border-radius: 4px;
   overflow-x: auto;
   margin: 6px 0 0;
+}
+.contact-link {
+  color: #2563eb;
+  text-decoration: none;
+}
+.contact-link:hover {
+  text-decoration: underline;
 }
 </style>

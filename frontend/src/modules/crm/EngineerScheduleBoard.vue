@@ -178,6 +178,7 @@ function onFreeClick(col: EngineerDayLoad, slot: TimeInterval, e: MouseEvent) {
 
 const dragging = ref<{ ev: CalendarEvent; grabOffsetMin: number } | null>(null)
 const dropHint = ref<{ userId: number; minutes: number } | null>(null)
+const mobileLegendOpen = ref(false)
 
 function onDragStart(ev: CalendarEvent, e: DragEvent) {
   if (!props.canUpdate) return
@@ -214,11 +215,20 @@ function eventStatus(ev: CalendarEvent): string {
 <template>
   <div class="board">
     <div class="board-summary">
-      <span>
-        {{ load?.totals.applications ?? 0 }} выездов · {{ load?.totals.engineers ?? 0 }} инженеров
-        <template v-if="load?.totals.planned_sum"> · план {{ formatMoneyRUB(load.totals.planned_sum) }}</template>
-      </span>
-      <span class="legend">
+      <div class="summary-top">
+        <span>
+          {{ load?.totals.applications ?? 0 }} выездов · {{ load?.totals.engineers ?? 0 }} инженеров
+          <template v-if="load?.totals.planned_sum"> · план {{ formatMoneyRUB(load.totals.planned_sum) }}</template>
+        </span>
+        <button
+          type="button"
+          class="legend-toggle"
+          @click="mobileLegendOpen = !mobileLegendOpen"
+        >
+          Легенда {{ mobileLegendOpen ? '▴' : '▾' }}
+        </button>
+      </div>
+      <span class="legend" :class="{ 'legend--open': mobileLegendOpen }">
         <span><i class="sw sw-planned" />Запланировано</span>
         <span><i class="sw sw-done" />Выполнено</span>
         <span><i class="sw sw-overlap" />Пересечение времени</span>
@@ -339,17 +349,61 @@ function eventStatus(ev: CalendarEvent): string {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   padding: 8px 12px;
   font-size: 13px;
   color: #475569;
   border-bottom: 1px solid #f1f5f9;
 }
+.summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.legend-toggle {
+  display: none;
+  background: none;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #475569;
+  cursor: pointer;
+}
 .legend {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  .board-summary {
+    padding: 6px 10px;
+    font-size: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .summary-top {
+    width: 100%;
+  }
+  .legend-toggle {
+    display: inline-flex;
+    align-items: center;
+  }
+  .legend {
+    display: none;
+    gap: 8px;
+  }
+  .legend.legend--open {
+    display: flex;
+  }
+  .board-scroll {
+    max-height: calc(100dvh - 150px);
+  }
 }
 .sw {
   display: inline-block;

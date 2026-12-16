@@ -65,6 +65,10 @@ function readSidebarCollapsed(): boolean {
 }
 
 const collapsed = ref(readSidebarCollapsed())
+const mobileHeaderOpen = ref(false)
+const mobileHiddenAlertsCount = computed(
+  () => realtime.missCallsCount + realtime.urgentCount + (canUseAssignments.value ? assignments.counts.urgent : 0)
+)
 watch(collapsed, (v) => {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -443,34 +447,85 @@ async function handleLogout() {
     </NLayoutSider>
 
     <NLayout>
-      <NLayoutHeader bordered class="app-header">
-        <div class="header-left">
-          <NButton
-            size="small"
-            secondary
-            :title="collapsed ? 'Показать боковое меню' : 'Скрыть боковое меню'"
-            @click="collapsed = !collapsed"
-          >
-            {{ collapsed ? '☰ Меню' : '◀ Скрыть меню' }}
-          </NButton>
-          <NButton size="small" secondary @click="searchOpen = true">
-            Поиск по базе и CRM
-          </NButton>
-          <NTag :type="connected ? 'success' : 'warning'" size="small" round>
-            {{ connected ? 'WS онлайн' : 'WS переподключение' }}
-          </NTag>
-          <NButton
-            v-if="realtime.softPhone.enabled"
-            size="small"
-            type="info"
-            secondary
-            @click="sipPanelOpen = true"
-          >
-            {{ realtime.softPhone.login ? `SIP: ${realtime.softPhone.login}` : `Телефон: ${realtime.softPhone.abonent_id || realtime.softPhone.name || 'ВАТС'}` }}
-          </NButton>
+      <NLayoutHeader bordered class="app-header" :class="{ 'mobile-open': mobileHeaderOpen }">
+        <div class="header-main-row">
+          <div class="header-left">
+            <NButton
+              size="small"
+              secondary
+              :title="collapsed ? 'Показать боковое меню' : 'Скрыть боковое меню'"
+              @click="collapsed = !collapsed"
+            >
+              <span class="desktop-only">{{ collapsed ? '☰ Меню' : '◀ Скрыть меню' }}</span>
+              <span class="mobile-only">☰</span>
+            </NButton>
+            <NButton size="small" secondary title="Поиск по базе и CRM" @click="searchOpen = true">
+              <span class="desktop-only">Поиск по базе и CRM</span>
+              <span class="mobile-only">🔍</span>
+            </NButton>
+            <NTag :type="connected ? 'success' : 'warning'" size="small" round class="desktop-only">
+              {{ connected ? 'WS онлайн' : 'WS переподключение' }}
+            </NTag>
+            <span
+              class="mobile-only ws-dot"
+              :class="connected ? 'ws-dot--on' : 'ws-dot--off'"
+              :title="connected ? 'WS онлайн' : 'WS переподключение'"
+            />
+            <NButton
+              v-if="realtime.softPhone.enabled"
+              size="small"
+              type="info"
+              secondary
+              class="desktop-only"
+              @click="sipPanelOpen = true"
+            >
+              {{ realtime.softPhone.login ? `SIP: ${realtime.softPhone.login}` : `Телефон: ${realtime.softPhone.abonent_id || realtime.softPhone.name || 'ВАТС'}` }}
+            </NButton>
+          </div>
+
+          <div class="mobile-only mobile-header-actions">
+            <NPopover trigger="click" placement="bottom-end" style="width: 320px">
+              <template #trigger>
+                <NBadge :value="realtime.unreadCount" :max="99">
+                  <NButton size="small" secondary title="Уведомления">🔔</NButton>
+                </NBadge>
+              </template>
+              <div style="max-height: 360px; overflow: auto">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+                  <strong>Уведомления</strong>
+                  <NButton text size="tiny" type="primary" @click="realtime.markAllRead">Прочитать все</NButton>
+                </div>
+                <NList v-if="realtime.notifications.length" size="small" bordered>
+                  <NListItem
+                    v-for="n in realtime.notifications"
+                    :key="n.id"
+                    :style="{ opacity: n.is_read ? 0.6 : 1, cursor: 'pointer' }"
+                    @click="openNotification(n)"
+                  >
+                    <div>
+                      <div style="font-weight: 600">{{ n.title }}</div>
+                      <div style="font-size: 12px">{{ n.message }}</div>
+                    </div>
+                  </NListItem>
+                </NList>
+                <div v-else style="color: #64748b; font-size: 13px">Новых уведомлений нет</div>
+              </div>
+            </NPopover>
+            <NBadge :dot="mobileHiddenAlertsCount > 0">
+              <NButton
+                size="small"
+                :type="mobileHeaderOpen ? 'primary' : 'default'"
+                secondary
+                title="Дополнительные действия"
+                @click="mobileHeaderOpen = !mobileHeaderOpen"
+              >
+                {{ mobileHeaderOpen ? '✕' : '⋯' }}
+              </NButton>
+            </NBadge>
+          </div>
         </div>
 
-        <NSpace align="center" :size="12">
+        <NSpace align="center" :size="12" class="header-right" :class="{ 'header-right--open': mobileHeaderOpen }">
           <NButton v-if="canCreateAssignment" size="small" type="primary" title="Поставить задачу (Alt+N)" @click="openQuickCreate">
             + Задача
           </NButton>
@@ -793,10 +848,66 @@ async function handleLogout() {
   gap: 8px;
   background: #ffffff;
 }
+.header-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .header-left {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+.mobile-only {
+  display: none;
+}
+.ws-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ws-dot--on {
+  background: #16a34a;
+}
+.ws-dot--off {
+  background: #f59e0b;
+}
+
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none !important;
+  }
+  .mobile-only {
+    display: inline-flex;
+  }
+  .app-header {
+    min-height: 46px;
+    padding: 6px 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .header-main-row {
+    width: 100%;
+  }
+  .header-left {
+    gap: 6px;
+  }
+  .mobile-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .header-right {
+    display: none !important;
+  }
+  .header-right--open {
+    display: flex !important;
+    padding-top: 6px;
+    border-top: 1px solid #f1f5f9;
+  }
 }
 </style>
