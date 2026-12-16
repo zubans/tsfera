@@ -95,6 +95,7 @@ const modalAddresses = ref<ContractorAddress[]>([])
 const hiddenEngineerIds = ref<number[]>([])
 const engineerOrder = ref<number[]>([])
 const settingsModalOpen = ref(false)
+const mobileControlsOpen = ref(false)
 const draggingEventId = ref<number | null>(null)
 const enums = ref<CRMEnums>({
   work_types: ['ТО', 'Ремонт', 'Пусконаладка', 'Диагностика', 'Монтаж', 'Аварийный выезд', 'Прочее'],
@@ -501,6 +502,24 @@ const boardTitle = computed(() =>
   boardDate.value.toLocaleDateString('ru-RU', { weekday: 'long' })
 )
 
+const mobileDateTitle = computed(() => {
+  const d = viewMode.value === 'board' ? boardDate.value : anchorDate.value
+  return (
+    d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') +
+    ' · ' +
+    d.toLocaleDateString('ru-RU', { weekday: 'short' })
+  )
+})
+
+const activeFiltersCount = computed(() => {
+  let count = 0
+  if (onlyMyCalendar.value) count++
+  if (onlyDuty.value) count++
+  if (selectedEngineerIds.value.length > 0) count++
+  if (selectedSubdivisionIds.value.length > 0) count++
+  return count
+})
+
 // Видимость колонок решает сетка: карточка нужна и у соисполнителя, даже если основной инженер скрыт.
 const boardEvents = computed(() => events.value.filter((ev) => !onlyDuty.value || ev.is_duty))
 
@@ -896,7 +915,36 @@ onMounted(async () => {
 <template>
   <div class="calendar-page">
     <MyPlanSummaryCard v-if="showMyPlan" style="margin-bottom: 12px" />
-    <div class="toolbar">
+    <div class="mobile-cal-bar">
+      <div class="mobile-cal-nav">
+        <NButton size="small" secondary @click="shiftRange(-1)">←</NButton>
+        <button type="button" class="mobile-cal-date" title="Перейти на сегодня" @click="resetToday">
+          {{ mobileDateTitle }}
+        </button>
+        <NButton size="small" secondary @click="shiftRange(1)">→</NButton>
+      </div>
+      <div class="mobile-cal-actions">
+        <NButton
+          size="small"
+          :type="mobileControlsOpen || activeFiltersCount > 0 ? 'primary' : 'default'"
+          secondary
+          @click="mobileControlsOpen = !mobileControlsOpen"
+        >
+          {{ mobileControlsOpen ? 'Скрыть' : 'Фильтры' }}<template v-if="activeFiltersCount > 0"> ({{ activeFiltersCount }})</template>
+        </NButton>
+        <NButton
+          v-if="auth.hasPerm('crm.application.create')"
+          size="small"
+          type="primary"
+          title="Новая заявка"
+          @click="openCreateModal()"
+        >
+          +
+        </NButton>
+      </div>
+    </div>
+
+    <div class="toolbar" :class="{ 'toolbar--mobile-open': mobileControlsOpen }">
       <div class="toolbar-controls">
         <NButton @click="shiftRange(-1)">← Назад</NButton>
         <NButton :type="viewMode === 'board' && toISODate(boardDate) === toISODate(new Date()) ? 'primary' : 'default'" @click="resetToday">Сегодня</NButton>
@@ -1531,5 +1579,53 @@ onMounted(async () => {
 }
 .contact-link:hover {
   text-decoration: underline;
+}
+.mobile-cal-bar {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-cal-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 2px;
+  }
+  .mobile-cal-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mobile-cal-date {
+    background: none;
+    border: none;
+    padding: 4px 6px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .mobile-cal-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .toolbar {
+    display: none;
+  }
+  .toolbar.toolbar--mobile-open {
+    display: flex;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px;
+  }
+  .board-title {
+    display: none;
+  }
 }
 </style>
