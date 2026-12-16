@@ -30,6 +30,8 @@ import MyPlanSummaryCard from '@/components/MyPlanSummaryCard.vue'
 import { requestJSON, ApiError } from '@/shared/api/http'
 import {
   formatPhoneRU,
+  phoneHref,
+  navigatorHref,
   formatMoneyRUB,
   formatDateTime,
   toDatetimeLocal,
@@ -1094,7 +1096,17 @@ onMounted(async () => {
         <NSpace vertical :size="12">
           <div>
             <strong>Контрагент:</strong> {{ selectedEvent.contractor_name }}
-            <div><strong>Адрес:</strong> {{ selectedEvent.address_text }}</div>
+            <div>
+              <strong>Адрес:</strong>
+              <a
+                v-if="selectedEvent.address_text"
+                :href="navigatorHref(selectedEvent.address_text)"
+                class="contact-link"
+              >
+                {{ selectedEvent.address_text }}
+              </a>
+              <span v-else>—</span>
+            </div>
             <div><strong>Инженер:</strong> {{ selectedEvent.engineer_name }}</div>
             <div><strong>Время:</strong> {{ formatDateTime(selectedEvent.start) }} — {{ formatDateTime(selectedEvent.end) }}</div>
             <div><strong>Статус:</strong> {{ documentStatusLabel(selectedEvent.status) }}</div>
@@ -1102,7 +1114,9 @@ onMounted(async () => {
 
           <div v-if="selectedEvent.phones?.length">
             <strong>Телефоны:</strong>
-            <div v-for="p in selectedEvent.phones" :key="p">{{ formatPhoneRU(p) }}</div>
+            <div v-for="p in selectedEvent.phones" :key="p">
+              <a :href="phoneHref(p)" class="contact-link">{{ formatPhoneRU(p) }}</a>
+            </div>
           </div>
 
           <div v-if="selectedEvent.equipments?.length">
@@ -1509,5 +1523,13 @@ onMounted(async () => {
   padding: 6px 10px;
   border: 1px solid #d1d5db;
   border-radius: 4px;
+}
+.contact-link {
+  color: #2563eb;
+  text-decoration: none;
+  margin-left: 4px;
+}
+.contact-link:hover {
+  text-decoration: underline;
 }
 </style>

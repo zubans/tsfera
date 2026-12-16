@@ -24,6 +24,26 @@ export function formatPhoneRU(raw: string): string {
   return `+7 (${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6, 8)}-${ten.slice(8, 10)}`
 }
 
+export function phoneHref(raw: string): string {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return ''
+  const digits = trimmed.replace(/\D/g, '')
+  if (digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8')) && /^[3489]/.test(digits.slice(1))) {
+    return `tel:+7${digits.slice(1)}`
+  }
+  if (digits.length === 10 && /^[3489]/.test(digits)) {
+    return `tel:+7${digits}`
+  }
+  const cleaned = trimmed.replace(/[^\d+]/g, '')
+  return cleaned ? `tel:${cleaned}` : ''
+}
+
+export function navigatorHref(address: string): string {
+  const trimmed = (address || '').trim()
+  if (!trimmed) return ''
+  return `yandexnavi://map_search?text=${encodeURIComponent(trimmed)}`
+}
+
 export function formatDurationSec(sec?: number | null): string {
   if (!sec || sec <= 0) return '—'
   const s = Math.floor(sec)

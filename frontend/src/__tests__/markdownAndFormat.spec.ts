@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { renderMarkdown, extractOutlineClient, slugifyAnchor } from '@/shared/utils/markdown'
 import {
   formatPhoneRU,
+  phoneHref,
+  navigatorHref,
   formatMoneyRUB,
   documentStatusLabel,
   taskStatusLabel,
@@ -59,6 +61,17 @@ describe('format helpers', () => {
     expect(formatPhoneRU('89991234567')).toBe('+7 (999) 123-45-67')
     expect(formatPhoneRU('2601035063')).toBe('2601035063')
     expect(formatPhoneRU('123')).toBe('123')
+  })
+
+  it('builds tel: and yandexnavi:// links for phone numbers and addresses', () => {
+    expect(phoneHref('9991234567')).toBe('tel:+79991234567')
+    expect(phoneHref('8 (999) 123-45-67')).toBe('tel:+79991234567')
+    expect(phoneHref('+7 999 123-45-67')).toBe('tel:+79991234567')
+    expect(phoneHref('')).toBe('')
+    expect(navigatorHref('г. Москва, ул. Ленина, д. 1')).toBe(
+      `yandexnavi://map_search?text=${encodeURIComponent('г. Москва, ул. Ленина, д. 1')}`
+    )
+    expect(navigatorHref('   ')).toBe('')
   })
 
   it('formats RUB currency and status labels', () => {
