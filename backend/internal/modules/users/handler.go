@@ -101,26 +101,51 @@ func (h *Handler) legacyMobileLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := platform.DecodeJSON(r, &req); err != nil {
-		platform.WriteJSON(w, http.StatusBadRequest, platform.LegacyAPIEnvelope{Errors: err.Error()})
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/x-www-form-urlencoded") ||
+		strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		_ = r.ParseForm()
+		req.Username = r.FormValue("username")
+		req.Password = r.FormValue("password")
+	} else {
+		if err := platform.DecodeJSON(r, &req); err != nil {
+			platform.WriteLegacyError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.Password) == "" {
+		errs := map[string][]string{}
+		if strings.TrimSpace(req.Username) == "" {
+			errs["username"] = []string{"Необходимо заполнить «Username»."}
+		}
+		if strings.TrimSpace(req.Password) == "" {
+			errs["password"] = []string{"Необходимо заполнить «Password»."}
+		}
+		platform.WriteLegacyValidationErrors(w, errs)
 		return
 	}
 	out, err := h.svc.Login(r.Context(), LoginInput{
 		Username: req.Username, Password: req.Password, IP: clientIP(r), UserAgent: r.UserAgent(),
 	})
 	if err != nil {
-		platform.WriteJSON(w, platform.HTTPStatusForError(err), platform.LegacyAPIEnvelope{Errors: err.Error()})
+		platform.WriteLegacyValidationErrors(w, map[string][]string{
+			"password": {"Неправильный логин или пароль."},
+		})
 		return
 	}
 	tok, raw, err := h.svc.CreateAPIToken(r.Context(), out.User.ID, CreateTokenInput{
 		Name: "mobile", CanRead: true, CanWrite: true, TTLDays: 30,
 	})
 	if err != nil {
-		platform.WriteJSON(w, http.StatusInternalServerError, platform.LegacyAPIEnvelope{Errors: err.Error()})
+		platform.WriteLegacyError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, platform.LegacyAPIEnvelope{
-		Data: map[string]any{"token": raw, "expired_at": tok.ExpiresAt},
+	expiredAt := ""
+	if tok.ExpiresAt != nil {
+		expiredAt = tok.ExpiresAt.Format(platform.LegacyDateTimeFormat)
+	}
+	platform.WriteLegacyOK(w, map[string]any{
+		"token":      raw,
+		"expired_at": expiredAt,
 	})
 }
 
@@ -128,7 +153,7 @@ func (h *Handler) legacyMobileLogin(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) MountMobileAuth(r chi.Router) {
 	r.Post("/login", h.legacyMobileLogin)
 	r.Group(func(pr chi.Router) {
-		pr.Use(platform.RequireAuth(h.svc, false))
+		pr.Use(platform.RequireLegacyAuth(h.svc, false))
 		pr.Post("/logout", h.legacyMobileLogout)
 		pr.Post("/refresh", h.legacyMobileRefresh)
 	})
@@ -148,21 +173,26 @@ func (h *Handler) legacyMobileLogout(w http.ResponseWriter, r *http.Request) {
 	ac, _ := platform.AuthFromContext(r.Context())
 	raw := extractAPITokenRaw(r)
 	if err := h.svc.RevokeAPITokenByRaw(r.Context(), raw, clientIP(r), r.UserAgent(), ac); err != nil {
-		platform.WriteJSON(w, platform.HTTPStatusForError(err), platform.LegacyAPIEnvelope{Errors: err.Error()})
+		platform.WriteLegacyError(w, platform.HTTPStatusForError(err), err.Error())
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, platform.LegacyAPIEnvelope{Data: map[string]bool{"ok": true}})
+	platform.WriteLegacyOK(w, []any{})
 }
 
 func (h *Handler) legacyMobileRefresh(w http.ResponseWriter, r *http.Request) {
 	raw := extractAPITokenRaw(r)
 	tok, refreshed, err := h.svc.RefreshAPITokenByRaw(r.Context(), raw)
 	if err != nil {
-		platform.WriteJSON(w, platform.HTTPStatusForError(err), platform.LegacyAPIEnvelope{Errors: err.Error()})
+		platform.WriteLegacyError(w, platform.HTTPStatusForError(err), err.Error())
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, platform.LegacyAPIEnvelope{
-		Data: map[string]any{"token": refreshed, "expired_at": tok.ExpiresAt},
+	expiredAt := ""
+	if tok.ExpiresAt != nil {
+		expiredAt = tok.ExpiresAt.Format(platform.LegacyDateTimeFormat)
+	}
+	platform.WriteLegacyOK(w, map[string]any{
+		"token":      refreshed,
+		"expired_at": expiredAt,
 	})
 }
 

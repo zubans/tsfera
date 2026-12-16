@@ -1368,7 +1368,7 @@ func (r *PgRepository) CreateApplication(ctx context.Context, app *Application) 
 			planned_sum, work_window_from, work_window_to, executor_ids, created_by,
 			plan_datetime_from, plan_datetime_to, status, is_complete, is_duty,
 			work_types, price_note, comment, special_notes, notes_viewed, equipment_ids, serial_numbers
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+		) VALUES (NULLIF($1, 0),NULLIF($2, 0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		RETURNING id, created_at, updated_at
 	`, app.ContractorID, app.AddressID, app.EngineerID, app.SubdivisionID, app.TrafficSourceID,
 		app.PlannedSum, app.WorkWindowFrom, app.WorkWindowTo, ex, app.CreatedBy,

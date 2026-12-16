@@ -184,61 +184,66 @@ func (h *Handler) Mount(r chi.Router) {
 			cr.Get("/enums", h.listEnums)
 			cr.Get("/workers", h.listWorkers)
 		})
+	})
 
-		// Мобильные / legacy-совместимые эндпоинты в формате {data, errors}.
-		pr.Route("/api", func(mr chi.Router) {
-			mr.With(platform.RequirePermission("crm.application.view")).Get("/doc/application-for-technical-work", h.legacyApplications)
-			mr.With(platform.RequirePermission("crm.application.view")).Get("/doc/application-for-technical-work/{id}", h.legacyGetApplication)
-			mr.With(platform.RequirePermission("crm.application.create")).Post("/doc/application-for-technical-work", h.legacyCreateApplication)
-			mr.With(platform.RequirePermission("crm.application.update")).Post("/doc/application-for-technical-work/{id}", h.legacyUpdateApplication)
-			mr.With(platform.RequirePermission("crm.application.update")).Put("/doc/application-for-technical-work/{id}", h.legacyUpdateApplication)
+	// Мобильные / legacy-совместимые эндпоинты в точном формате PHP Yii2 API {data, errors}.
+	r.Route("/api", func(mr chi.Router) {
+		mr.Use(platform.RequireLegacyAuth(h.auth, false))
+		mr.NotFound(legacyNotFound)
+		mr.MethodNotAllowed(legacyNotFound)
 
-			mr.With(platform.RequirePermission("crm.certificate.view")).Get("/doc/certificate-of-completion", h.legacyCertificates)
-			mr.With(platform.RequirePermission("crm.certificate.view")).Get("/doc/certificate-of-completion/{id}", h.legacyGetCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.create")).Post("/doc/certificate-of-completion", h.legacyCreateCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.update")).Post("/doc/certificate-of-completion/{id}", h.legacyUpdateCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.update")).Put("/doc/certificate-of-completion/{id}", h.legacyUpdateCertificate)
-			// Алиас исторической опечатки из legacy Yii2 API для совместимости со старыми APK.
-			mr.With(platform.RequirePermission("crm.certificate.view")).Get("/doc/certificate-of-competition", h.legacyCertificates)
-			mr.With(platform.RequirePermission("crm.certificate.view")).Get("/doc/certificate-of-competition/{id}", h.legacyGetCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.create")).Post("/doc/certificate-of-competition", h.legacyCreateCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.update")).Post("/doc/certificate-of-competition/{id}", h.legacyUpdateCertificate)
-			mr.With(platform.RequirePermission("crm.certificate.update")).Put("/doc/certificate-of-competition/{id}", h.legacyUpdateCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/doc/application-for-technical-work", h.legacyApplications)
+		mr.With(platform.RequireLegacyPermission("crm.application.view")).Get("/doc/application-for-technical-work/{id}", h.legacyGetApplication)
+		mr.With(platform.RequireLegacyPermission("crm.application.create")).Post("/doc/application-for-technical-work", h.legacyCreateApplication)
+		mr.With(platform.RequireLegacyPermission("crm.application.update")).Post("/doc/application-for-technical-work/{id}", h.legacyUpdateApplication)
+		mr.With(platform.RequireLegacyPermission("crm.application.update")).Put("/doc/application-for-technical-work/{id}", h.legacyUpdateApplication)
 
-			mr.With(platform.RequirePermission("crm.contract.view")).Get("/doc/maintenance-contract", h.legacyContracts)
-			mr.With(platform.RequirePermission("crm.contract.view")).Get("/doc/maintenance-contract/{id}", h.legacyGetContract)
-			mr.With(platform.RequirePermission("crm.contract.create")).Post("/doc/maintenance-contract", h.legacyCreateContract)
-			mr.With(platform.RequirePermission("crm.contract.update")).Post("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
-			mr.With(platform.RequirePermission("crm.contract.update")).Put("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.view")).Get("/doc/certificate-of-completion", h.legacyCertificates)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.view")).Get("/doc/certificate-of-completion/{id}", h.legacyGetCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.create")).Post("/doc/certificate-of-completion", h.legacyCreateCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.update")).Post("/doc/certificate-of-completion/{id}", h.legacyUpdateCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.update")).Put("/doc/certificate-of-completion/{id}", h.legacyUpdateCertificate)
+		// Алиас исторической опечатки из legacy Yii2 API для совместимости со старыми APK.
+		mr.With(platform.RequireLegacyPermission("crm.certificate.view")).Get("/doc/certificate-of-competition", h.legacyCertificates)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.view")).Get("/doc/certificate-of-competition/{id}", h.legacyGetCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.create")).Post("/doc/certificate-of-competition", h.legacyCreateCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.update")).Post("/doc/certificate-of-competition/{id}", h.legacyUpdateCertificate)
+		mr.With(platform.RequireLegacyPermission("crm.certificate.update")).Put("/doc/certificate-of-competition/{id}", h.legacyUpdateCertificate)
 
-			mr.With(platform.RequirePermission("crm.contractor.view")).Get("/ref/contractor", h.legacyContractors)
-			mr.With(platform.RequirePermission("crm.contractor.view")).Get("/ref/contractor/{id}", h.legacyGetContractor)
-			mr.With(platform.RequirePermission("crm.contractor.create")).Post("/ref/contractor", h.legacyCreateContractor)
-			mr.With(platform.RequirePermission("crm.contractor.update")).Post("/ref/contractor/{id}", h.legacyUpdateContractor)
-			mr.With(platform.RequirePermission("crm.contractor.update")).Put("/ref/contractor/{id}", h.legacyUpdateContractor)
-			mr.With(platform.RequirePermission("crm.address.create")).Post("/ref/contractor/{id}/addresses", h.legacyCreateContractorAddress)
-			mr.With(platform.RequirePermission("crm.contractor.view")).Get("/ref/contractor/selects/{id}", h.legacyGetContractor)
+		mr.With(platform.RequireLegacyPermission("crm.contract.view")).Get("/doc/maintenance-contract", h.legacyContracts)
+		mr.With(platform.RequireLegacyPermission("crm.contract.view")).Get("/doc/maintenance-contract/{id}", h.legacyGetContract)
+		mr.With(platform.RequireLegacyPermission("crm.contract.create")).Post("/doc/maintenance-contract", h.legacyCreateContract)
+		mr.With(platform.RequireLegacyPermission("crm.contract.update")).Post("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
+		mr.With(platform.RequireLegacyPermission("crm.contract.update")).Put("/doc/maintenance-contract/{id}", h.legacyUpdateContract)
 
-			mr.With(platform.RequirePermission("crm.address.view")).Get("/ref/address", h.legacyAddresses)
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/equipment", h.legacyEquipments)
-			mr.With(platform.RequirePermission("crm.equipment.create")).Post("/ref/equipment", h.legacyCreateEquipment)
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/equipment/select-by-address-id/{id}", h.legacyEquipmentsByAddress)
-			mr.With(platform.RequirePermission("crm.address.update")).Post("/ref/equipment/update-by-address/{id}", h.legacyAttachEquipmentByAddress)
-			mr.With(platform.RequirePermission("crm.address.update")).Put("/ref/equipment/update-by-address/{id}", h.legacyAttachEquipmentByAddress)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor", h.legacyContractors)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor/{id}", h.legacyGetContractor)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.create")).Post("/ref/contractor", h.legacyCreateContractor)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.update")).Post("/ref/contractor/{id}", h.legacyUpdateContractor)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.update")).Put("/ref/contractor/{id}", h.legacyUpdateContractor)
+		mr.With(platform.RequireLegacyPermission("crm.address.create")).Post("/ref/contractor/{id}/addresses", h.legacySyncContractorAddresses)
+		mr.With(platform.RequireLegacyPermission("crm.contractor.view")).Get("/ref/contractor/selects/{id}", h.legacyContractorSelects)
 
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/manufacturer", h.legacyRefByKind(RefKindManufacturer))
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/type-equipment", h.legacyRefByKind(RefKindEquipmentType))
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/type-of-job", h.legacyRefByKind(RefKindWorkType))
-			mr.With(platform.RequirePermission("crm.equipment.view")).Get("/ref/special-note", h.legacyRefByKind(RefKindSpecialNote))
-			mr.Get("/ref/sip-account/select-with-user-name", h.legacySipUsersSelect)
+		mr.With(platform.RequireLegacyPermission("crm.address.view")).Get("/ref/address", h.legacyAddresses)
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/equipment", h.legacyEquipments)
+		mr.With(platform.RequireLegacyPermission("crm.equipment.create")).Post("/ref/equipment", h.legacyCreateEquipment)
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/equipment/select-by-address-id/{id}", h.legacyEquipmentsByAddress)
+		mr.With(platform.RequireLegacyPermission("crm.address.update")).Post("/ref/equipment/update-by-address/{id}", h.legacySyncEquipmentByAddress)
+		mr.With(platform.RequireLegacyPermission("crm.address.update")).Put("/ref/equipment/update-by-address/{id}", h.legacySyncEquipmentByAddress)
+		mr.With(platform.RequireLegacyPermission("crm.address.update")).Post("/ref/equipment/{id}", h.legacySyncEquipmentByAddress)
 
-			mr.Get("/enum/work-types", h.legacyEnumWorkTypes)
-			mr.Get("/enum/document-statuses", h.legacyEnumStatuses)
-			mr.Get("/enum/maintenance-contract-category", h.legacyEnumContractCategories)
-			mr.Get("/enum/payment-option", h.legacyEnumPaymentOptions)
-			mr.Get("/enum/task-results", h.legacyEnumTaskResults)
-			mr.Get("/enum/call-types-of-appeal", h.legacyEnumCallTypesOfAppeal)
-		})
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/manufacturer", h.legacyRefByKind(RefKindManufacturer))
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/type-equipment", h.legacyRefByKind(RefKindEquipmentType))
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/type-of-job", h.legacyRefByKind(RefKindWorkType))
+		mr.With(platform.RequireLegacyPermission("crm.equipment.view")).Get("/ref/special-note", h.legacyRefByKind(RefKindSpecialNote))
+		mr.Get("/ref/sip-account/select-with-user-name", h.legacySipUsersSelect)
+
+		mr.Get("/enum/work-types", h.legacyEnumWorkTypes)
+		mr.Get("/enum/document-statuses", h.legacyEnumStatuses)
+		mr.Get("/enum/maintenance-contract-category", h.legacyEnumContractCategories)
+		mr.Get("/enum/payment-option", h.legacyEnumPaymentOptions)
+		mr.Get("/enum/task-results", h.legacyEnumTaskResults)
+		mr.Get("/enum/call-types-of-appeal", h.legacyEnumCallTypesOfAppeal)
 	})
 }
 
@@ -1504,373 +1509,3 @@ func (h *Handler) listWorkers(w http.ResponseWriter, r *http.Request) {
 	platform.WriteJSON(w, http.StatusOK, items)
 }
 
-// --- Legacy / Mobile API {data, errors} compatibility ---
-
-func writeLegacyResult(w http.ResponseWriter, status int, data any, err error) {
-	if err != nil {
-		st := platform.HTTPStatusForError(err)
-		platform.WriteJSON(w, st, platform.LegacyAPIEnvelope{
-			Data:   nil,
-			Errors: []string{err.Error()},
-		})
-		return
-	}
-	platform.WriteJSON(w, status, platform.LegacyAPIEnvelope{Data: data, Errors: nil})
-}
-
-func legacyModeRange(base time.Time, mode string) (time.Time, time.Time) {
-	y, m, d := base.Date()
-	loc := base.Location()
-	dayStart := time.Date(y, m, d, 0, 0, 0, 0, loc)
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "day":
-		return dayStart, dayStart.Add(24*time.Hour - time.Second)
-	case "week":
-		wd := (int(dayStart.Weekday()) + 6) % 7 // понедельник = 0
-		wStart := dayStart.AddDate(0, 0, -wd)
-		return wStart, wStart.AddDate(0, 0, 7).Add(-time.Second)
-	case "month":
-		mStart := time.Date(y, m, 1, 0, 0, 0, 0, loc)
-		return mStart, mStart.AddDate(0, 1, 0).Add(-time.Second)
-	case "offline":
-		return dayStart.AddDate(0, 0, -3), dayStart.AddDate(0, 0, 4).Add(-time.Second)
-	default:
-		return dayStart, dayStart.Add(24*time.Hour - time.Second)
-	}
-}
-
-func (h *Handler) legacyApplications(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	limit, offset := parseLimitOffset(r)
-	f := ApplicationFilter{
-		EngineerID: parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		Limit:      limit,
-		Offset:     offset,
-	}
-	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
-	dateStr := strings.TrimSpace(r.URL.Query().Get("date"))
-	if dateStr != "" || mode != "" {
-		base := h.svc.now()
-		if dateStr != "" {
-			if parsed, err := time.Parse("2006-01-02", dateStr); err == nil {
-				base = parsed
-			} else if parsedRFC, err := time.Parse(time.RFC3339, dateStr); err == nil {
-				base = parsedRFC
-			}
-		}
-		if mode == "" {
-			mode = "day"
-		}
-		from, to := legacyModeRange(base, mode)
-		f.From = &from
-		f.To = &to
-	}
-	items, err := h.svc.ListApplications(r.Context(), ac, f)
-	if err != nil {
-		writeLegacyResult(w, http.StatusOK, nil, err)
-		return
-	}
-	if strings.EqualFold(mode, "offline") {
-		type offlineApp struct {
-			Application
-			Contractor *Contractor `json:"contractor,omitempty"`
-		}
-		bundle := make([]offlineApp, 0, len(items))
-		for _, app := range items {
-			c, _ := h.svc.GetContractor(r.Context(), ac, app.ContractorID)
-			bundle = append(bundle, offlineApp{Application: app, Contractor: c})
-		}
-		writeLegacyResult(w, http.StatusOK, bundle, nil)
-		return
-	}
-	writeLegacyResult(w, http.StatusOK, items, nil)
-}
-
-func (h *Handler) legacyGetApplication(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	out, err := h.svc.GetApplication(r.Context(), ac, id)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCreateApplication(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	var in Application
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.CreateApplication(r.Context(), ac, in)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyUpdateApplication(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in Application
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.UpdateApplication(r.Context(), ac, id, in)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCertificates(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	limit, offset := parseLimitOffset(r)
-	items, err := h.svc.ListCertificates(r.Context(), ac, CertificateFilter{
-		EngineerID:    parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		ApplicationID: parseOptionalInt64(r.URL.Query().Get("application_id")),
-		Limit:         limit,
-		Offset:        offset,
-	})
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyGetCertificate(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	out, err := h.svc.GetCertificate(r.Context(), ac, id)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCreateCertificate(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	var in Certificate
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.SaveCertificate(r.Context(), ac, 0, in)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyUpdateCertificate(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in Certificate
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.SaveCertificate(r.Context(), ac, id, in)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyContracts(w http.ResponseWriter, r *http.Request) {
-	limit, offset := parseLimitOffset(r)
-	items, err := h.svc.ListContracts(r.Context(), ContractFilter{
-		ContractorID: parseOptionalInt64(r.URL.Query().Get("contractor_id")),
-		AddressID:    parseOptionalInt64(r.URL.Query().Get("address_id")),
-		Limit:        limit,
-		Offset:       offset,
-	})
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyGetContract(w http.ResponseWriter, r *http.Request) {
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	out, err := h.svc.GetContract(r.Context(), id)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCreateContract(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	var in MaintenanceContract
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.CreateContract(r.Context(), ac, in)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyUpdateContract(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in MaintenanceContract
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.UpdateContract(r.Context(), ac, id, in)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyContractors(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	limit, offset := parseLimitOffset(r)
-	items, _, err := h.svc.SearchContractors(r.Context(), ac, r.URL.Query().Get("q"), limit, offset)
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyGetContractor(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	out, err := h.svc.GetContractor(r.Context(), ac, id)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCreateContractor(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	var in SaveContractorInput
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.CreateContractor(r.Context(), ac, in)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyUpdateContractor(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	id, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in SaveContractorInput
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.UpdateContractor(r.Context(), ac, id, in)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyCreateContractorAddress(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	contractorID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in ContractorAddress
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	in.ContractorID = contractorID
-	out, err := h.svc.CreateAddress(r.Context(), ac, in)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyAddresses(w http.ResponseWriter, r *http.Request) {
-	limit, _ := parseLimitOffset(r)
-	items, err := h.svc.SearchAddresses(r.Context(), parseOptionalInt64(r.URL.Query().Get("contractor_id")), r.URL.Query().Get("q"), limit)
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyEquipments(w http.ResponseWriter, r *http.Request) {
-	limit, _ := parseLimitOffset(r)
-	items, err := h.svc.ListEquipments(r.Context(), r.URL.Query().Get("q"), limit)
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyCreateEquipment(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	var in struct {
-		Type         string `json:"type"`
-		Model        string `json:"model"`
-		Manufacturer string `json:"manufacturer"`
-	}
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	out, err := h.svc.CreateEquipment(r.Context(), ac, in.Type, in.Model, in.Manufacturer)
-	writeLegacyResult(w, http.StatusCreated, out, err)
-}
-
-func (h *Handler) legacyEquipmentsByAddress(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	addrID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	items, err := h.svc.GetAddressEquipments(r.Context(), ac, addrID)
-	writeLegacyResult(w, http.StatusOK, items, err)
-}
-
-func (h *Handler) legacyAttachEquipmentByAddress(w http.ResponseWriter, r *http.Request) {
-	ac, _ := platform.AuthFromContext(r.Context())
-	addrID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeLegacyResult(w, http.StatusBadRequest, nil, err)
-		return
-	}
-	var in AddressEquipment
-	if err := platform.DecodeJSON(r, &in); err != nil {
-		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
-		return
-	}
-	in.AddressID = addrID
-	out, err := h.svc.AttachAddressEquipment(r.Context(), ac, in)
-	writeLegacyResult(w, http.StatusOK, out, err)
-}
-
-func (h *Handler) legacyRefByKind(kind string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		items, err := h.svc.ListRefItems(r.Context(), kind)
-		writeLegacyResult(w, http.StatusOK, items, err)
-	}
-}
-
-func (h *Handler) legacyEnumWorkTypes(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, StandardWorkTypes, nil)
-}
-
-func (h *Handler) legacyEnumStatuses(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, []map[string]any{
-		{"id": StatusActive, "name": StatusActive.Label()},
-		{"id": StatusProcessed, "name": StatusProcessed.Label()},
-		{"id": StatusFailed, "name": StatusFailed.Label()},
-		{"id": StatusCancelled, "name": StatusCancelled.Label()},
-	}, nil)
-}
-
-func (h *Handler) legacyEnumContractCategories(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, ExtendedContractCategories, nil)
-}
-
-func (h *Handler) legacyEnumPaymentOptions(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, PaymentOptions, nil)
-}
-
-func (h *Handler) legacyEnumTaskResults(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, TaskResults, nil)
-}
-
-func (h *Handler) legacyEnumCallTypesOfAppeal(w http.ResponseWriter, r *http.Request) {
-	writeLegacyResult(w, http.StatusOK, ExtendedCallTypesOfAppeal, nil)
-}

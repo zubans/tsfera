@@ -161,6 +161,58 @@ func RequirePermission(perm string) func(http.Handler) http.Handler {
 	}
 }
 
+// RequireLegacyAuth — аналог RequireAuth, но ошибки отдаёт в конверте legacy PHP API {data: [], errors: [...]}.
+func RequireLegacyAuth(auth Authorizer, optional bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if auth == nil {
+				if optional {
+					next.ServeHTTP(w, r)
+					return
+				}
+				WriteLegacyError(w, http.StatusUnauthorized, "You are not allowed to access this page")
+				return
+			}
+			ac, err := auth.ResolveRequest(r)
+			if err != nil {
+				if optional {
+					next.ServeHTTP(w, r)
+					return
+				}
+				WriteLegacyError(w, http.StatusUnauthorized, "You are not allowed to access this page")
+				return
+			}
+			if ac.IsToken && ac.TokenAskOnly {
+				WriteLegacyError(w, http.StatusForbidden, "You are not allowed to access this page")
+				return
+			}
+			if ac.IsToken && !ac.TokenCanWrite && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+				WriteLegacyError(w, http.StatusForbidden, "You are not allowed to access this page")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(WithAuth(r.Context(), ac)))
+		})
+	}
+}
+
+// RequireLegacyPermission — аналог RequirePermission, но ошибки отдаёт в конверте legacy PHP API {data: [], errors: [...]}.
+func RequireLegacyPermission(perm string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ac, ok := AuthFromContext(r.Context())
+			if !ok {
+				WriteLegacyError(w, http.StatusUnauthorized, "You are not allowed to access this page")
+				return
+			}
+			if !ac.HasPermission(perm) {
+				WriteLegacyError(w, http.StatusForbidden, "Недостаточно прав: требуется "+perm)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // PermissionDef описывает право доступа, которое модуль регистрирует в общем реестре RBAC.
 type PermissionDef struct {
 	Key         string `json:"key"`
