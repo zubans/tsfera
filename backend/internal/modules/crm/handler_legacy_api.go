@@ -57,8 +57,13 @@ func (h *Handler) parseLegacyDateTime(s string) (time.Time, error) {
 	}
 	for _, layout := range []string{
 		platform.LegacyDateTimeFormat,
+		"2006-01-02 15:04",
 		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"02.01.2006 15:04:05",
+		"02.01.2006 15:04",
 		platform.LegacyDateFormat,
+		"02.01.2006",
 	} {
 		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return t, nil
@@ -452,15 +457,20 @@ func (h *Handler) legacyGetApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 type legacyApplicationInput struct {
-	ContractorID int64   `json:"contractor_id"`
-	AddressID    int64   `json:"address_id"`
-	Phones       []int64 `json:"phones"`
-	Phone        string  `json:"phone"`
-	TypesOfJob   []int64 `json:"types_of_job"`
-	DateFrom     string  `json:"date_from"`
-	DateTo       string  `json:"date_to"`
-	Comment      string  `json:"comment"`
-	Equipments   []int64 `json:"equipments"`
+	ContractorID    int64   `json:"contractor_id"`
+	AddressID       int64   `json:"address_id"`
+	TrafficSourceID *int64  `json:"traffic_source_id"`
+	Phones          []int64 `json:"phones"`
+	Phone           string  `json:"phone"`
+	TypesOfJob      []int64 `json:"types_of_job"`
+	DateFrom        string  `json:"date_from"`
+	DateTo          string  `json:"date_to"`
+	WorkWindowFrom  string  `json:"work_window_from"`
+	WorkWindowTo    string  `json:"work_window_to"`
+	Comment         string  `json:"comment"`
+	PlannedSum      float64 `json:"planned_sum"`
+	Equipments      []int64 `json:"equipments"`
+	Executors       []int64 `json:"executors"`
 }
 
 func (h *Handler) decodeLegacyApplicationInput(ctx context.Context, ac *platform.AuthContext, r *http.Request, isOffline bool) (Application, error) {
@@ -480,12 +490,25 @@ func (h *Handler) decodeLegacyApplicationInput(ctx context.Context, ac *platform
 	app := Application{
 		ContractorID:     req.ContractorID,
 		AddressID:        req.AddressID,
+		TrafficSourceID:  req.TrafficSourceID,
 		PlanDatetimeFrom: from,
 		PlanDatetimeTo:   to,
 		Comment:          req.Comment,
+		PlannedSum:       req.PlannedSum,
 		PhoneIDs:         req.Phones,
 		EquipmentIDs:     req.Equipments,
+		ExecutorIDs:      req.Executors,
 		Status:           StatusProcessed,
+	}
+	if strings.TrimSpace(req.WorkWindowFrom) != "" {
+		if wwFrom, err := h.parseLegacyDateTime(req.WorkWindowFrom); err == nil {
+			app.WorkWindowFrom = &wwFrom
+		}
+	}
+	if strings.TrimSpace(req.WorkWindowTo) != "" {
+		if wwTo, err := h.parseLegacyDateTime(req.WorkWindowTo); err == nil {
+			app.WorkWindowTo = &wwTo
+		}
 	}
 	if ac != nil {
 		app.EngineerID = ac.UserID
