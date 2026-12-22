@@ -139,6 +139,73 @@ const appForm = ref({
   special_notes: ''
 })
 
+const estimate = ref<Application['estimate']>()
+const estimateMode = ref<'' | 'auto' | 'manual'>('')
+const estimateError = ref('')
+const estimating = ref(false)
+const refreshEstimate = ref(0)
+const estimateInputs = computed(() => JSON.stringify({
+  contractor_id: appForm.value.contractor_id,
+  address_id: appForm.value.address_id,
+  work_types: appForm.value.work_types
+}))
+
+function useManualSum() {
+  estimateMode.value = 'manual'
+  estimate.value = undefined
+  estimateError.value = ''
+  estimating.value = false
+}
+
+watch([modalOpen, estimateInputs, refreshEstimate], ([open, body, refresh], previous, cleanup) => {
+  if (!open) return
+  const requested = refresh !== previous[2]
+  if (!previous[0] && editId.value) return
+  if (!requested && estimateMode.value === 'manual') return
+  if (!requested && editId.value && !estimate.value && estimateMode.value === '') return
+  if (estimate.value && !requested) appForm.value.planned_sum = 0
+  estimate.value = undefined
+  estimateError.value = ''
+  estimateMode.value = 'auto'
+  if (!appForm.value.contractor_id || !appForm.value.address_id) {
+    estimating.value = false
+    if (requested) estimateError.value = 'Выберите адрес для расчёта.'
+    return
+  }
+  estimating.value = true
+  const controller = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const data = await requestJSON<{estimate: Application['estimate'] | null}>(
+        '/api/v1/crm/applications/estimate', { method: 'POST', body, signal: controller.signal })
+      if (controller.signal.aborted || estimateMode.value !== 'auto') return
+      if (!data.estimate) {
+        useManualSum()
+        if (requested || editId.value) estimateError.value = 'Авторасчёт отключён в настройках CRM.'
+        return
+      }
+      estimate.value = data.estimate
+      appForm.value.planned_sum = data.estimate.total
+    } catch (err) {
+      if (!controller.signal.aborted && estimateMode.value === 'auto') {
+        estimateError.value = err instanceof ApiError ? err.message : 'Не удалось рассчитать стоимость'
+      }
+    } finally {
+      if (!controller.signal.aborted) estimating.value = false
+    }
+  }, 300)
+  cleanup(() => { controller.abort(); clearTimeout(timer) })
+})
+
+function resetEstimate(saved?: Application['estimate']) {
+  estimate.value = saved
+  estimateMode.value = ''
+  estimateError.value = ''
+  estimating.value = false
+}
+
+const estimateBlocked = computed(() => estimating.value || (estimateMode.value === 'auto' && !estimate.value))
+
 function startOfDay(d: Date): Date {
   const copy = new Date(d)
   copy.setHours(0, 0, 0, 0)
@@ -598,6 +665,7 @@ async function openCreateModal(prefill?: {
   end?: Date
   engineerId?: number
 }) {
+  resetEstimate()
   editId.value = null
   appealId.value=null
   appealSubject.value=''
@@ -656,6 +724,7 @@ async function openCreateModal(prefill?: {
 }
 
 async function openEditModal(ev: CalendarEvent) {
+  resetEstimate()
   editId.value = ev.id
   modalError.value = ''
   slotWarnings.value = []
@@ -666,6 +735,7 @@ async function openEditModal(ev: CalendarEvent) {
   await loadContractorAddresses(ev.contractor_id)
   try {
     const full = await requestJSON<Application>(`/api/v1/crm/applications/${ev.id}`)
+    resetEstimate(full.estimate)
     appForm.value = {
       contractor_id: full.contractor_id,
       address_id: full.address_id,
@@ -779,6 +849,7 @@ async function deleteApplication(ev: CalendarEvent) {
 }
 
 async function saveApplication() {
+  if (estimateBlocked.value) return
   if (!appForm.value.contractor_id || !appForm.value.address_id || !appForm.value.engineer_id) {
     modalError.value = 'Выберите контрагента, адрес и инженера'
     return
@@ -805,12 +876,14 @@ async function saveApplication() {
         return
       }
     }
+    if (estimateBlocked.value) return
     const payload = {
       contractor_id: appForm.value.contractor_id,
       address_id: appForm.value.address_id,
       engineer_id: appForm.value.engineer_id,
       executor_ids: appForm.value.executor_ids,
       traffic_source_id: appForm.value.traffic_source_id,
+      estimate_mode: estimateMode.value,
       planned_sum: Number(appForm.value.planned_sum || 0),
       work_window_from: appForm.value.work_window_from ? datetimeLocalToRFC3339(appForm.value.work_window_from) : null,
       work_window_to: appForm.value.work_window_to ? datetimeLocalToRFC3339(appForm.value.work_window_to) : null,
@@ -1407,9 +1480,30 @@ onMounted(async () => {
             <NInput v-model:value="appForm.comment" placeholder="Комментарий по выезду" />
           </NFormItem>
         </div>
+        <NSpace vertical style="margin-bottom: 12px">
+          <NSpace>
+            <NButton size="small" :loading="estimating" @click="refreshEstimate++">Рассчитать по прайсу</NButton>
+            <NButton v-if="estimate || estimateMode === 'auto'" size="small" @click="useManualSum">Ввести вручную</NButton>
+          </NSpace>
+          <NAlert v-if="estimateError" type="warning">{{ estimateError }}</NAlert>
+          <NAlert v-if="estimate" type="info" :title="estimateMode === 'auto' ? 'Предварительный расчёт' : 'Сохранённый расчёт'">
+            <div v-for="(price, name) in estimate.prices" :key="name">{{ name }} · {{ formatMoneyRUB(price) }}</div>
+            <div>Фиксированная оплата · {{ formatMoneyRUB(estimate.fixed) }}</div>
+            <template v-if="estimate.office">
+              <div>{{ estimate.office }} → {{ estimate.destination }}</div>
+              <strong v-if="estimate.approximate">Координаты определены по соседнему дому. Проверьте маршрут.</strong>
+              <div>Туда {{ estimate.out_meters / 1000 }} км
+                <span v-if="estimate.round_trip"> · обратно {{ estimate.back_meters / 1000 }} км</span>
+              </div>
+              <div>Бензин · {{ estimate.consumption }} л/100 км × {{ estimate.fuel_price }} ₽/л · {{ formatMoneyRUB(estimate.fuel_cost) }}
+                {{ estimate.charge_fuel ? '(включён в сумму)' : '(расход компании)' }}
+              </div>
+            </template>
+          </NAlert>
+        </NSpace>
         <div class="two-col">
           <NFormItem label="Плановая сумма (₽)">
-            <NInputNumber v-model:value="appForm.planned_sum" :min="0" :step="500" style="width: 100%" />
+            <NInputNumber v-model:value="appForm.planned_sum" :disabled="estimateMode === 'auto' || !!estimate" :precision="2" :min="0" :step="500" style="width: 100%" />
           </NFormItem>
           <NFormItem label="Источник трафика">
             <NSelect
@@ -1425,7 +1519,7 @@ onMounted(async () => {
       <template #footer>
         <NSpace justify="end">
           <NButton @click="modalOpen = false">Отмена</NButton>
-          <NButton :type="slotWarnings.length ? 'warning' : 'primary'" :loading="saving" @click="saveApplication">
+          <NButton :type="slotWarnings.length ? 'warning' : 'primary'" :loading="saving" :disabled="estimateBlocked" @click="saveApplication">
             {{ slotWarnings.length ? 'Сохранить всё равно' : 'Сохранить' }}
           </NButton>
         </NSpace>

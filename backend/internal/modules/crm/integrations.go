@@ -64,6 +64,7 @@ func (s *Service) SuggestAddressesDaData(ctx context.Context, query string, coun
 				Street     string `json:"street_with_type"`
 				House      string `json:"house"`
 				Flat       string `json:"flat"`
+				GeoQuality string `json:"qc_geo"`
 				GeoLat     string `json:"geo_lat"`
 				GeoLon     string `json:"geo_lon"`
 			} `json:"data"`
@@ -82,6 +83,7 @@ func (s *Service) SuggestAddressesDaData(ctx context.Context, query string, coun
 			Street:            it.Data.Street,
 			House:             it.Data.House,
 			Flat:              it.Data.Flat,
+			GeoQuality:        it.Data.GeoQuality,
 			GeoLat:            it.Data.GeoLat,
 			GeoLon:            it.Data.GeoLon,
 		})

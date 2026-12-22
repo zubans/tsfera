@@ -24,6 +24,7 @@ import {
 import { requestJSON, uploadCRMFile, ApiError } from '@/shared/api/http'
 import { formatPhoneRU } from '@/shared/utils/format'
 import { paymentOptionLabel, taskTypeLabel } from './crmLabels'
+import EstimateSettings from './EstimateSettings.vue'
 import CrmCatalogsPanel from './CrmCatalogsPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import type {
@@ -717,6 +718,9 @@ onMounted(async () => {
         </NCard>
       </NTabPane>
 
+      <NTabPane v-if="auth.hasPerm('crm.setting.manage') || (auth.hasPerm('crm.setting.view') && auth.hasPerm('crm.setting.update'))" name="estimate" tab="Прайс и выезд">
+        <EstimateSettings :works="enums.work_types" :subdivisions="subdivisions" />
+      </NTabPane>
       <NTabPane name="subdivisions" :tab="`Подразделения (${subdivisions.length})`">
         <div class="section-bar">
           <span class="sub-counter">Филиалы, контакты, руководители и способы оплаты</span>

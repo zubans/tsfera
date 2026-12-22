@@ -250,8 +250,25 @@ export interface Certificate {
   status?: number
 }
 
+export interface ApplicationEstimate {
+  prices: Record<string, number>
+  fixed: number
+  office?: string
+  destination?: string
+  approximate?: boolean
+  out_meters: number
+  back_meters: number
+  round_trip: boolean
+  consumption: number
+  fuel_price: number
+  fuel_cost: number
+  charge_fuel: boolean
+  total: number
+}
+
 export interface Application {
   appeal_id?:number|null
+  estimate?: ApplicationEstimate
   phone_ids?: number[]
   workflow_status?: number
   incomplete?: boolean

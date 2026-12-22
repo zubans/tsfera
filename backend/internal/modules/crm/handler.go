@@ -93,6 +93,7 @@ func (h *Handler) Mount(r chi.Router) {
 			h.mountAssignments(cr)
 			h.mountAppeals(cr)
 			cr.With(platform.RequirePermission("crm.application.view")).Get("/applications/{id}", h.getApplication)
+			cr.With(platform.RequireAnyPermission("crm.application.create", "crm.application.update")).Post("/applications/estimate", h.previewEstimate)
 			cr.With(platform.RequirePermission("crm.application.create")).Post("/applications", h.createApplication)
 			cr.With(platform.RequirePermission("crm.application.update")).Put("/applications/{id}", h.updateApplication)
 			cr.With(platform.RequirePermission("crm.application.close")).Post("/applications/{id}/complete", h.completeApplication)

@@ -1050,7 +1050,7 @@ func scanApplication(row pgx.Row) (*Application, error) {
 	var planFrom, planTo *time.Time
 	err := row.Scan(
 		&a.ID, &contractorID, &a.ContractorName, &addressID, &a.AddressText,
-		&a.EngineerID, &a.SubdivisionID, &a.TrafficSourceID, &a.PlannedSum,
+		&a.EngineerID, &a.SubdivisionID, &a.TrafficSourceID, &a.PlannedSum, &a.Estimate,
 		&a.WorkWindowFrom, &a.WorkWindowTo, &exRaw,
 		&a.CreatedBy, &planFrom, &planTo,
 		&a.Status, &a.IsComplete, &a.IsDuty, &wtRaw, &a.PriceNote, &a.Comment,
@@ -1136,7 +1136,7 @@ func (r *PgRepository) ListApplications(ctx context.Context, f ApplicationFilter
 	args = append(args, limit, offset)
 	sql := fmt.Sprintf(`
 		SELECT a.id, a.contractor_id, COALESCE(c.name,''), a.address_id, COALESCE(ca.address,''),
-		       a.engineer_id, a.subdivision_id, a.traffic_source_id, a.planned_sum,
+		       a.engineer_id, a.subdivision_id, a.traffic_source_id, a.planned_sum, a.estimate,
 		       a.work_window_from, a.work_window_to, a.executor_ids,
 		       a.created_by, a.plan_datetime_from, a.plan_datetime_to,
 		       a.status, a.is_complete, a.is_duty, a.work_types, a.price_note, a.comment,
@@ -1293,7 +1293,7 @@ func (r *PgRepository) ListCalendarEvents(ctx context.Context, from, to time.Tim
 func (r *PgRepository) GetApplication(ctx context.Context, id int64) (*Application, error) {
 	return scanApplication(r.db.QueryRow(ctx, `
 		SELECT a.id, a.contractor_id, COALESCE(c.name,''), a.address_id, COALESCE(ca.address,''),
-		       a.engineer_id, a.subdivision_id, a.traffic_source_id, a.planned_sum,
+		       a.engineer_id, a.subdivision_id, a.traffic_source_id, a.planned_sum, a.estimate,
 		       a.work_window_from, a.work_window_to, a.executor_ids,
 		       a.created_by, a.plan_datetime_from, a.plan_datetime_to,
 		       a.status, a.is_complete, a.is_duty, a.work_types, a.price_note, a.comment,
@@ -1329,13 +1329,13 @@ func (r *PgRepository) CreateApplication(ctx context.Context, app *Application) 
 			contractor_id, address_id, engineer_id, subdivision_id, traffic_source_id,
 			planned_sum, work_window_from, work_window_to, executor_ids, created_by,
 			plan_datetime_from, plan_datetime_to, status, is_complete, is_duty,
-			work_types, price_note, comment, special_notes, notes_viewed, equipment_ids, serial_numbers, appeal_id
-		) VALUES (NULLIF($1, 0),NULLIF($2, 0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+			work_types, price_note, comment, special_notes, notes_viewed, equipment_ids, serial_numbers, appeal_id, estimate
+		) VALUES (NULLIF($1, 0),NULLIF($2, 0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 		RETURNING id, created_at, updated_at
 	`, app.ContractorID, app.AddressID, app.EngineerID, app.SubdivisionID, app.TrafficSourceID,
 		app.PlannedSum, app.WorkWindowFrom, app.WorkWindowTo, ex, app.CreatedBy,
 		app.PlanDatetimeFrom, app.PlanDatetimeTo, app.Status, app.IsComplete, app.IsDuty,
-		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn, app.AppealID,
+		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn, app.AppealID, app.Estimate,
 	).Scan(&app.ID, &app.CreatedAt, &app.UpdatedAt)
 }
 
@@ -1353,12 +1353,12 @@ func (r *PgRepository) UpdateApplication(ctx context.Context, app *Application) 
 		    traffic_source_id=$6, planned_sum=$7, work_window_from=$8, work_window_to=$9, executor_ids=$10,
 		    plan_datetime_from=$11, plan_datetime_to=$12, status=$13, is_complete=$14, is_duty=$15,
 		    work_types=$16, price_note=$17, comment=$18, special_notes=$19, notes_viewed=$20,
-		    equipment_ids=$21, serial_numbers=$22, updated_at=now()
+		    equipment_ids=$21, serial_numbers=$22, estimate=$23, updated_at=now()
 		WHERE id = $1 AND deleted = FALSE
 	`, "Заявка не найдена", app.ID, app.ContractorID, app.AddressID, app.EngineerID, app.SubdivisionID,
 		app.TrafficSourceID, app.PlannedSum, app.WorkWindowFrom, app.WorkWindowTo, ex,
 		app.PlanDatetimeFrom, app.PlanDatetimeTo, app.Status, app.IsComplete, app.IsDuty,
-		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn)
+		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn, app.Estimate)
 }
 
 func (r *PgRepository) UpdateApplicationRating(ctx context.Context, id int64, rating int, comment string) error {

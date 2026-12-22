@@ -42,6 +42,7 @@ func main() {
 		MTSBaseURL:             os.Getenv("MTS_BASE_URL"),
 		MTSAPIToken:            os.Getenv("MTS_API_TOKEN"),
 		DaDataAPIKey:           os.Getenv("DADATA_API_KEY"),
+		OSRMBaseURL:            os.Getenv("OSRM_BASE_URL"),
 		DaDataBaseURL:          os.Getenv("DADATA_BASE_URL"),
 		CloudPaymentsPublicID:  os.Getenv("CLOUDPAYMENTS_PUBLIC_ID"),
 		CloudPaymentsAPISecret: os.Getenv("CLOUDPAYMENTS_API_SECRET"),

@@ -70,6 +70,42 @@ describe('Core UI Views integration specs', () => {
     auth.permissions = ['*']
   })
 
+  it('quotes selected work and the route when creating a calendar application', async () => {
+    const requests: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/applications/estimate')) {
+        requests.push(JSON.parse(String(init?.body)))
+        return jsonResp({ estimate: {
+          prices: { 'ТО': 1500 }, fixed: 500, office: 'Офис Север', destination: 'Курск, Ленина, 1',
+          out_meters: 12100, back_meters: 13200, round_trip: true, consumption: 10,
+          fuel_price: 65, charge_fuel: true, fuel_cost: 164.45, total: 2164.45
+        } })
+      }
+      if (url.includes('/workers')) return jsonResp([{ id: 2, full_name: 'Инженер', is_engineer: true, active: true }])
+      if (url.includes('/enums')) return jsonResp({work_types: ['ТО'], document_statuses: []})
+      if (url.includes('/addresses?')) return jsonResp([{id: 8, address: 'Курск, Ленина, 1'}])
+      if (url.includes('/contractors/5')) return jsonResp({id: 5, name: 'Тест'})
+      if (url.includes('/contractors?')) return jsonResp({items: []})
+      return jsonResp([])
+    })
+    const router = makeTestRouter('/crm/calendar?createContractorId=5&addressId=8')
+    await router.isReady()
+    const wrapper = mount({ render: () => h(NMessageProvider, null, { default: () => h(CalendarView) }) }, { global: { plugins: [router] } })
+    try {
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Офис Север'), {timeout: 2500})
+      expect(requests).toEqual([{contractor_id: 5, address_id: 8, work_types: ['ТО']}])
+      expect(document.body.textContent).toContain('обратно 13.2 км')
+      expect(document.body.textContent).toContain('164,45')
+      const manual = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Ввести вручную'))
+      manual?.click()
+      await flushPromises()
+      expect(document.body.textContent).not.toContain('Офис Север')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('CalendarView loads events, shows unread notes, marks viewed, and refreshes on WS revision', async () => {
     let calCalls = 0
     const todayPrefix = new Date().toISOString().slice(0, 10)
