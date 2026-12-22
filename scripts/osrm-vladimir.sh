@@ -18,21 +18,66 @@ if [ -e "$target" ] || [ -L "$target" ]; then
   exit 1
 fi
 stage=$(mktemp -d "$PWD/data/.osrm-vladimir.XXXXXXXX")
-file="$stage/region.osm.pbf"
+threads=${OSRM_THREADS:-1}
+case "$threads" in
+  0*|*[!0-9]*) echo "OSRM_THREADS должно быть положительным целым числом" >&2; exit 1 ;;
+esac
+cache="$PWD/data/RU-VLA.osm.pbf"
+check_pbf() {
+  if ! head -c 128 "$1" | LC_ALL=C grep -aq 'OSMHeader'; then
+    echo "Нет заголовка OSM PBF в $1. Для обновления задайте OSRM_REFRESH=1." >&2
+    exit 1
+  fi
+}
 if [ -n "${OSRM_PBF_FILE:-}" ]; then
-  cp "$OSRM_PBF_FILE" "$file"
+  source_file=$OSRM_PBF_FILE
 else
-  curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
-    --retry 3 --connect-timeout 20 --max-time 1800 \
-    --output "$file" https://www.osmlab.ru/regions/RU-VLA.pbf
+  if [ ! -s "$cache" ] || [ "${OSRM_REFRESH:-0}" = 1 ]; then
+    curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+      --retry 3 --connect-timeout 20 --max-time 1800 \
+      --output "$stage/download.pbf" https://www.osmlab.ru/regions/RU-VLA.pbf
+    check_pbf "$stage/download.pbf"
+    mv "$stage/download.pbf" "$cache"
+  fi
+  source_file=$cache
 fi
-if ! head -c 128 "$file" | LC_ALL=C grep -aq 'OSMHeader'; then
-  echo "Получен файл без заголовка OSM PBF" >&2
-  exit 1
-fi
+check_pbf "$source_file"
+echo "Источник: $source_file. Потоков OSRM: $threads."
+run_step() {
+  step=$1
+  shift
+  "$@" || {
+    rc=$?
+    if [ "$rc" = 137 ]; then
+      echo "$step: SIGKILL (137). Проверьте нехватку памяти и лимит Docker." >&2
+      echo "Источник сохранён: $source_file. Повторите make osrm-vladimir после освобождения памяти." >&2
+      echo "События OOM: docker events --since 15m --until $(date +%s) --filter event=oom" >&2
+    fi
+    exit "$rc"
+  }
+}
+cp "$source_file" "$stage/source.osm.pbf"
+user="$(id -u):$(id -g)"
+case "${OSRM_FILTER:-1}" in
+  1)
+    # Osmium включает узлы выбранных дорог и участников отношений автоматически.
+    run_step build docker build -t tsfera-osmium:bookworm docker/osmium
+    run_step osmium docker run --rm --network none --user "$user" -e OSMIUM_POOL_THREADS=1 \
+      -v "$stage:/data" tsfera-osmium:bookworm tags-filter /data/source.osm.pbf \
+      w/highway w/route=ferry,shuttle_train w/railway=platform w/public_transport=platform \
+      'r/type=restriction*' r/route=road,ferry,shuttle_train r/type=connectivity \
+      -o /data/region.osm.pbf
+    check_pbf "$stage/region.osm.pbf"
+    rm "$stage/source.osm.pbf"
+    ;;
+  0) mv "$stage/source.osm.pbf" "$stage/region.osm.pbf" ;;
+  *) echo "OSRM_FILTER принимает 0 или 1" >&2; exit 1 ;;
+esac
 prepare() {
-  OSRM_DATA_DIR="$stage" docker compose --profile routing run --rm -T --no-deps \
-    --user "$(id -u):$(id -g)" osrm "$@"
+  tool=$1
+  shift
+  run_step "$tool" env OSRM_DATA_DIR="$stage" docker compose --profile routing run --rm -T --no-deps \
+    --user "$user" -e OSMIUM_POOL_THREADS="$threads" osrm "$tool" --threads "$threads" "$@"
 }
 prepare osrm-extract -p /opt/car.lua /data/region.osm.pbf
 prepare osrm-partition /data/region.osrm
