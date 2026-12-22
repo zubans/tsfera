@@ -49,6 +49,7 @@ type ApplicationFilter struct {
 }
 
 type CertificateFilter struct {
+	Unlinked      bool
 	From          *time.Time
 	To            *time.Time
 	EngineerID    *int64

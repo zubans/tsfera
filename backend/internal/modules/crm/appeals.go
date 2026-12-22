@@ -97,12 +97,12 @@ type Appeal struct {
 // AppealDetail — полная карточка обращения со связями и хронологией.
 type AppealDetail struct {
 	Appeal
-	Calls        []CallRecord    `json:"calls"`
-	Contacts     []CRMContact    `json:"contacts"`
-	Applications []Application   `json:"applications"`
-	Certificates []Certificate   `json:"certificates"`
-	Tasks        []Task          `json:"tasks"`
-	Events       []AppealEvent   `json:"events"`
+	Calls        []CallRecord  `json:"calls"`
+	Contacts     []CRMContact  `json:"contacts"`
+	Applications []Application `json:"applications"`
+	Certificates []Certificate `json:"certificates"`
+	Tasks        []Task        `json:"tasks"`
+	Events       []AppealEvent `json:"events"`
 }
 
 // CRMContact — незвонковый контакт (сайт, Авито, ВК, чат, личный визит).
@@ -171,6 +171,7 @@ type AppealInput struct {
 	NextAction        string     `json:"next_action"`
 	NextActionDueAt   *time.Time `json:"next_action_due_at,omitempty"`
 	Version           int        `json:"version"`
+	TaskID            *int64     `json:"task_id,omitempty"`
 	CallIDs           []int64    `json:"call_ids,omitempty"`
 }
 
@@ -272,7 +273,7 @@ func isValidAppealOutcome(s string) bool {
 }
 
 func isValidAppealInitiative(s string) bool {
-	return s == AppealInitiativeClient || s == AppealInitiativeCompany
+	return s == "unknown" || s == AppealInitiativeClient || s == AppealInitiativeCompany
 }
 
 func isValidAppealChannel(s string) bool {

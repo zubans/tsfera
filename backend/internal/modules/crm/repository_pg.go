@@ -1094,7 +1094,7 @@ func scanApplication(row pgx.Row) (*Application, error) {
 		&a.Status, &a.IsComplete, &a.IsDuty, &wtRaw, &a.PriceNote, &a.Comment,
 		&a.SpecialNotes, &a.NotesViewed, &a.Rating, &a.RatingComment, &eqRaw, &snRaw,
 		&a.AnalyticID, &a.AnalyticRating,
-		&a.Deleted, &a.CreatedAt, &a.UpdatedAt, &a.Number, &a.WorkflowStatus, &a.SourceData, &a.SourceRelations, &phonesRaw,
+		&a.Deleted, &a.CreatedAt, &a.UpdatedAt, &a.Number, &a.WorkflowStatus, &a.SourceData, &a.SourceRelations, &phonesRaw, &a.AppealID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -1182,7 +1182,7 @@ func (r *PgRepository) ListApplications(ctx context.Context, f ApplicationFilter
 		       an.id, an.rating,
 		       a.deleted, a.created_at, a.updated_at, a.number, a.workflow_status, a.source_data, a.source_relations || jsonb_build_object('application_phones',
                  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',ap.id,'phone_id',ap.phone_id,'phone',cp.phone,'unresolved_phone_id',ap.unresolved_phone_id) ORDER BY ap.id) FROM crm_application_phones ap LEFT JOIN crm_contractor_phones cp ON cp.id=ap.phone_id WHERE ap.application_id=a.id),'[]'::jsonb)),
-               COALESCE((SELECT jsonb_agg(ap.phone_id ORDER BY ap.id) FROM crm_application_phones ap WHERE ap.application_id=a.id AND ap.phone_id IS NOT NULL),'[]'::jsonb)
+               COALESCE((SELECT jsonb_agg(ap.phone_id ORDER BY ap.id) FROM crm_application_phones ap WHERE ap.application_id=a.id AND ap.phone_id IS NOT NULL),'[]'::jsonb),a.appeal_id
 		FROM crm_applications a
 		LEFT JOIN crm_contractors c ON c.id = a.contractor_id
 		LEFT JOIN crm_contractor_addresses ca ON ca.id = a.address_id
@@ -1339,7 +1339,7 @@ func (r *PgRepository) GetApplication(ctx context.Context, id int64) (*Applicati
 		       an.id, an.rating,
 		       a.deleted, a.created_at, a.updated_at, a.number, a.workflow_status, a.source_data, a.source_relations || jsonb_build_object('application_phones',
                  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',ap.id,'phone_id',ap.phone_id,'phone',cp.phone,'unresolved_phone_id',ap.unresolved_phone_id) ORDER BY ap.id) FROM crm_application_phones ap LEFT JOIN crm_contractor_phones cp ON cp.id=ap.phone_id WHERE ap.application_id=a.id),'[]'::jsonb)),
-               COALESCE((SELECT jsonb_agg(ap.phone_id ORDER BY ap.id) FROM crm_application_phones ap WHERE ap.application_id=a.id AND ap.phone_id IS NOT NULL),'[]'::jsonb)
+               COALESCE((SELECT jsonb_agg(ap.phone_id ORDER BY ap.id) FROM crm_application_phones ap WHERE ap.application_id=a.id AND ap.phone_id IS NOT NULL),'[]'::jsonb),a.appeal_id
 		FROM crm_applications a
 		LEFT JOIN crm_contractors c ON c.id = a.contractor_id
 		LEFT JOIN crm_contractor_addresses ca ON ca.id = a.address_id
@@ -1473,6 +1473,9 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 	limit := normalizeLimit(f.Limit, 50, 200)
 	offset := max(0, f.Offset)
 	where := []string{"cert.deleted = FALSE"}
+	if f.Unlinked {
+		where = append(where, "cert.application_id IS NULL")
+	}
 	args := []any{}
 	idx := 1
 	if f.From != nil {
@@ -2031,13 +2034,13 @@ func (r *PgRepository) UpsertCallByExternalID(ctx context.Context, call *CallRec
 			record_url = CASE WHEN EXCLUDED.record_url <> '' THEN EXCLUDED.record_url ELSE crm_calls.record_url END,
 			duration_sec = GREATEST(EXCLUDED.duration_sec, crm_calls.duration_sec),
 			answer_time = COALESCE(EXCLUDED.answer_time, crm_calls.answer_time),
-			ended_at = COALESCE(EXCLUDED.ended_at, crm_calls.ended_at),
+			ended_at = CASE WHEN EXCLUDED.external_call_id LIKE 'mango:%' THEN EXCLUDED.ended_at ELSE COALESCE(EXCLUDED.ended_at, crm_calls.ended_at) END,
 			raw_payload = EXCLUDED.raw_payload,
 			updated_at = now()
         WHERE EXCLUDED.external_call_id NOT LIKE 'mango:%'
-           OR (COALESCE((EXCLUDED.raw_payload->>'mango_seq')::bigint,0) > COALESCE((crm_calls.raw_payload->>'mango_seq')::bigint,0)
-               AND (crm_calls.ended_at IS NULL OR EXCLUDED.ended_at IS NOT NULL))
-		RETURNING id, user_id, contractor_id, created_at, updated_at
+           OR (EXCLUDED.raw_payload->>'mango_seq')::bigint >
+ COALESCE((crm_calls.raw_payload->'legs'->(EXCLUDED.raw_payload->>'leg_id')->>'seq')::bigint,-1)
+ RETURNING id, user_id, contractor_id, created_at, updated_at
 	`, call.ExternalCallID, call.AbonentID, call.ExtTrackingID, call.Direction, call.Status,
 		call.CallerPhone, call.CalleePhone, call.SipLogin, call.UserID, call.ContractorID,
 		call.TrafficSourceID, call.CallerType, call.CallResult,

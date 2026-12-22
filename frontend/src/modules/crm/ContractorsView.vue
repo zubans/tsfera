@@ -614,6 +614,7 @@ onMounted(async () => {
             >
               + Заявка
             </NButton>
+            <NButton v-if="auth.hasPerm('crm.appeal.view')" size="small" @click="router.push({path:'/crm/appeals',query:{contractor_id:selected.id}})">Обращения</NButton>
             <NButton
               v-if="auth.hasPerm('crm.contract.create')"
               size="small"

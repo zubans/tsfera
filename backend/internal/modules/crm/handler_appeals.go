@@ -17,6 +17,8 @@ func (h *Handler) mountAppeals(cr chi.Router) {
 	relinkPerm := platform.RequirePermission("crm.appeal.relink")
 	reportPerm := platform.RequirePermission("crm.appeal.report")
 
+	cr.With(view, platform.RequirePermission("crm.application.create")).Get("/appeals/intake", h.appealIntake)
+	cr.With(view, platform.RequirePermission("crm.application.create")).Post("/appeals/intake/{id}", h.resolveIntake)
 	cr.With(view).Get("/appeals", h.listAppeals)
 	cr.With(view).Get("/appeals/candidates", h.findAppealCandidates)
 	cr.With(reportPerm).Get("/appeals/report", h.getAppealReport)
@@ -28,9 +30,9 @@ func (h *Handler) mountAppeals(cr chi.Router) {
 	cr.With(closePerm).Post("/appeals/{id}/close", h.closeAppeal)
 	cr.With(reopenPerm).Post("/appeals/{id}/reopen", h.reopenAppeal)
 	cr.With(relinkPerm).Post("/appeals/relink", h.relinkAppealEntity)
-	cr.With(update).Post("/appeals/{id}/calls/{callId}", h.linkCallToAppeal)
-	cr.With(update).Delete("/appeals/{id}/calls/{callId}", h.unlinkCallFromAppeal)
-	cr.With(update).Post("/appeals/{id}/tasks/{taskId}", h.linkTaskToAppeal)
+	cr.With(update, platform.RequirePermission("crm.call.view")).Post("/appeals/{id}/calls/{callId}", h.linkCallToAppeal)
+	cr.With(relinkPerm).Delete("/appeals/{id}/calls/{callId}", h.unlinkCallFromAppeal)
+	cr.With(update, platform.RequirePermission("crm.task.update")).Post("/appeals/{id}/tasks/{taskId}", h.linkTaskToAppeal)
 	cr.With(update).Post("/appeals/{id}/contacts", h.createAppealContact)
 
 	// Очередь разбора звонков
@@ -113,11 +115,33 @@ func (h *Handler) getAppealDetail(w http.ResponseWriter, r *http.Request) {
 	platform.WriteJSON(w, http.StatusOK, detail)
 }
 
+// Incoming requests from existing clients may rely on the server receipt time.
+func hasAppealStart(in AppealInput) bool {
+	if in.StartedAt != nil {
+		return !in.StartedAt.IsZero()
+	}
+	if len(in.CallIDs) > 0 {
+		return true
+	}
+	if strings.TrimSpace(in.Initiative) != "client" || strings.TrimSpace(in.Phone) == "" {
+		return false
+	}
+	switch strings.TrimSpace(in.InitialChannel) {
+	case AppealChannelPhone, AppealChannelSite, AppealChannelAvito, AppealChannelVK, AppealChannelChat:
+		return true
+	}
+	return false
+}
+
 func (h *Handler) createAppeal(w http.ResponseWriter, r *http.Request) {
 	ac, _ := platform.AuthFromContext(r.Context())
 	var in AppealInput
 	if err := platform.DecodeJSON(r, &in); err != nil {
 		platform.WriteError(w, h.logger, err)
+		return
+	}
+	if !hasAppealStart(in) {
+		platform.WriteError(w, h.logger, platform.NewValidation("Укажите дату первого контакта", nil))
 		return
 	}
 	ap, err := h.svc.CreateAppeal(r.Context(), ac, in)

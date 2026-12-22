@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/zubans/tsfera/backend/pkg/platform"
@@ -35,7 +36,7 @@ type AppealRepository interface {
 	RelinkCallAppeal(ctx context.Context, callID, fromAppealID, toAppealID, actorID int64) error
 	CountAppealCompletionStats(ctx context.Context, appealID int64) (validCerts int, openApps int, err error)
 	UpdateCallTriage(ctx context.Context, callID int64, status, reason string, callbackOf *int64) error
-	ListTriageCalls(ctx context.Context, limit, offset int) ([]CallRecord, int, error)
+	ListTriageCalls(ctx context.Context, limit, offset int, sub *int64) ([]CallRecord, int, error)
 	FindAppealsByPhone(ctx context.Context, phone string, includeClosed bool) ([]Appeal, error)
 	BuildAppealReport(ctx context.Context, f AppealFilter) (*AppealReport, error)
 }
@@ -198,24 +199,7 @@ func (r *PgRepository) CreateAppeal(ctx context.Context, a *Appeal) error {
 
 func (r *PgRepository) CreateAppealWithCalls(ctx context.Context, a *Appeal, callIDs []int64, createdBy int64) error {
 	run := func(q platform.Querier) error {
-		if err := q.QueryRow(ctx, `
-			INSERT INTO crm_appeals (
-				started_at, contractor_id, phone, subdivision_id, address_id, equipment_id,
-				subject, description, direction, initiative, initial_channel, traffic_source_id,
-				status, responsible_user_id, next_action, next_action_due_at,
-				outcome, loss_reason, loss_comment, created_by
-			) VALUES (
-				$1, $2, $3, $4, $5, $6,
-				$7, $8, $9, $10, $11, $12,
-				$13, $14, $15, $16,
-				$17, $18, $19, $20
-			)
-			RETURNING id, created_at, updated_at, version
-		`, a.StartedAt, a.ContractorID, a.Phone, a.SubdivisionID, a.AddressID, a.EquipmentID,
-			a.Subject, a.Description, a.Direction, a.Initiative, a.InitialChannel, a.TrafficSourceID,
-			a.Status, a.ResponsibleUserID, a.NextAction, a.NextActionDueAt,
-			a.Outcome, a.LossReason, a.LossComment, a.CreatedBy,
-		).Scan(&a.ID, &a.CreatedAt, &a.UpdatedAt, &a.Version); err != nil {
+		if err := NewPgRepository(q).CreateAppeal(ctx, a); err != nil {
 			return err
 		}
 		for _, callID := range callIDs {
@@ -236,6 +220,9 @@ func (r *PgRepository) CreateAppealWithCalls(ctx context.Context, a *Appeal, cal
 		}
 		return nil
 	}
+	if tx, ok := r.db.(pgx.Tx); ok {
+		return run(tx)
+	}
 	if b, ok := r.db.(interface {
 		Begin(context.Context) (pgx.Tx, error)
 	}); ok {
@@ -249,7 +236,7 @@ func (r *PgRepository) CreateAppealWithCalls(ctx context.Context, a *Appeal, cal
 		}
 		return tx.Commit(ctx)
 	}
-	return run(r.db)
+	return platform.NewNotConfigured("Недоступна транзакция CRM")
 }
 
 func (r *PgRepository) UpdateAppeal(ctx context.Context, a *Appeal, expectedVersion int) error {
@@ -292,13 +279,16 @@ func (r *PgRepository) LinkCallToAppeal(ctx context.Context, appealID, callID, l
 	if err != nil {
 		return err
 	}
-	_, _ = r.db.Exec(ctx, `UPDATE crm_calls SET triage_status = $2, updated_at = now() WHERE id = $1 AND triage_status = $3`,
+	_, err = r.db.Exec(ctx, `UPDATE crm_calls SET triage_status = $2, updated_at = now() WHERE id = $1 AND triage_status = $3`,
 		callID, TriageStatusLinked, TriageStatusPending)
-	return nil
+	return err
 }
 
 func (r *PgRepository) UnlinkCallFromAppeal(ctx context.Context, appealID, callID int64) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM crm_appeal_calls WHERE appeal_id = $1 AND call_id = $2`, appealID, callID)
+	if err := platform.ExecExpectingOne(ctx, r.db, `DELETE FROM crm_appeal_calls WHERE appeal_id = $1 AND call_id = $2`, "Связь уже удалена", appealID, callID); err != nil {
+		return err
+	}
+	_, err := r.db.Exec(ctx, `UPDATE crm_calls SET triage_status='pending' WHERE id=$1 AND direction IN ('in','inbound') AND status='missed' AND answer_time IS NULL AND ended_at IS NOT NULL AND triage_status='linked' AND NOT EXISTS (SELECT 1 FROM crm_appeal_calls WHERE call_id=$1)`, callID)
 	return err
 }
 
@@ -356,13 +346,21 @@ func (r *PgRepository) ListAppealApplications(ctx context.Context, appealID int6
 	out := make([]Application, 0)
 	for rows.Next() {
 		var app Application
+		var start, end *time.Time
 		if err := rows.Scan(
 			&app.ID, &app.ContractorID, &app.ContractorName, &app.AddressID, &app.AddressText,
-			&app.EngineerID, &app.SubdivisionID, &app.PlannedSum, &app.PlanDatetimeFrom, &app.PlanDatetimeTo,
+			&app.EngineerID, &app.SubdivisionID, &app.PlannedSum, &start, &end,
 			&app.Status, &app.IsComplete, &app.IsDuty, &app.Comment, &app.AppealID, &app.CreatedAt, &app.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
+		if start != nil {
+			app.PlanDatetimeFrom = *start
+		}
+		if end != nil {
+			app.PlanDatetimeTo = *end
+		}
+		app.Incomplete = start == nil || end == nil
 		out = append(out, app)
 	}
 	return out, rows.Err()
@@ -402,7 +400,7 @@ func (r *PgRepository) ListAppealTasks(ctx context.Context, appealID int64) ([]T
 	rows, err := r.db.Query(ctx, `
 		SELECT t.id, t.contractor_id, COALESCE(c.name, ''), t.application_id, t.appeal_id,
 		       t.task_type, t.title, t.description, t.status, t.priority,
-		       t.assigned_user_id, t.plan_datetime_to, t.execution_datetime, t.created_at, t.updated_at
+		       t.assigned_user_id,t.subdivision_id, t.plan_datetime_to, t.execution_datetime, t.created_at, t.updated_at
 		FROM crm_tasks t
 		LEFT JOIN crm_contractors c ON c.id = t.contractor_id
 		WHERE t.appeal_id = $1 AND t.deleted = FALSE
@@ -415,12 +413,18 @@ func (r *PgRepository) ListAppealTasks(ctx context.Context, appealID int64) ([]T
 	out := make([]Task, 0)
 	for rows.Next() {
 		var t Task
+		var deadline *time.Time
 		if err := rows.Scan(
 			&t.ID, &t.ContractorID, &t.ContractorName, &t.ApplicationID, &t.AppealID,
 			&t.TaskType, &t.Title, &t.Description, &t.Status, &t.Priority,
-			&t.AssignedUserID, &t.PlanDatetimeTo, &t.ExecutionDatetime, &t.CreatedAt, &t.UpdatedAt,
+			&t.AssignedUserID, &t.SubdivisionID, &deadline, &t.ExecutionDatetime, &t.CreatedAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, err
+		}
+		if deadline != nil {
+			t.PlanDatetimeTo = *deadline
+		} else {
+			t.MissingDeadline = true
 		}
 		out = append(out, t)
 	}
@@ -505,10 +509,12 @@ func (r *PgRepository) CreateContact(ctx context.Context, c *CRMContact) error {
 			INSERT INTO crm_contacts (source, external_id, phone, contractor_id, contacted_at, summary, payload, triage_status, triage_reason)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (source, external_id) WHERE external_id <> ''
-			DO UPDATE SET payload = EXCLUDED.payload
-			RETURNING id, created_at, triage_status, triage_reason
+			DO UPDATE SET payload = CASE WHEN EXCLUDED.payload='{}'::jsonb THEN crm_contacts.payload ELSE EXCLUDED.payload END,
+ phone=COALESCE(NULLIF(EXCLUDED.phone,''),crm_contacts.phone),summary=COALESCE(NULLIF(EXCLUDED.summary,''),crm_contacts.summary),
+ contractor_id=COALESCE(crm_contacts.contractor_id,EXCLUDED.contractor_id),contacted_at=LEAST(crm_contacts.contacted_at,EXCLUDED.contacted_at)
+			RETURNING id, created_at, triage_status, triage_reason,phone,contractor_id,contacted_at,summary,payload
 		`, c.Source, c.ExternalID, c.Phone, c.ContractorID, c.ContactedAt, c.Summary, payload, c.TriageStatus, c.TriageReason).
-			Scan(&c.ID, &c.CreatedAt, &c.TriageStatus, &c.TriageReason)
+			Scan(&c.ID, &c.CreatedAt, &c.TriageStatus, &c.TriageReason, &c.Phone, &c.ContractorID, &c.ContactedAt, &c.Summary, &c.Payload)
 	}
 	return r.db.QueryRow(ctx, `
 		INSERT INTO crm_contacts (source, external_id, phone, contractor_id, contacted_at, summary, payload, triage_status, triage_reason)
@@ -518,7 +524,7 @@ func (r *PgRepository) CreateContact(ctx context.Context, c *CRMContact) error {
 }
 
 func (r *PgRepository) LinkContactToAppeal(ctx context.Context, appealID, contactID, linkedBy int64) error {
-	_, err := r.db.Exec(ctx, `
+	tag, err := r.db.Exec(ctx, `
 		INSERT INTO crm_appeal_contacts (appeal_id, contact_id, linked_by)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (appeal_id, contact_id) DO NOTHING
@@ -526,15 +532,18 @@ func (r *PgRepository) LinkContactToAppeal(ctx context.Context, appealID, contac
 	if err != nil {
 		return err
 	}
-	_, _ = r.db.Exec(ctx, `UPDATE crm_contacts SET triage_status = $2 WHERE id = $1 AND triage_status = $3`,
+	if tag.RowsAffected() == 0 {
+		return errContactAlreadyLinked
+	}
+	_, err = r.db.Exec(ctx, `UPDATE crm_contacts SET triage_status = $2 WHERE id = $1 AND triage_status = $3`,
 		contactID, TriageStatusLinked, TriageStatusPending)
-	return nil
+	return err
 }
 
 func (r *PgRepository) LinkTaskToAppeal(ctx context.Context, taskID int64, appealID *int64) error {
 	return platform.ExecExpectingOne(ctx, r.db, `
 		UPDATE crm_tasks SET appeal_id = $2, updated_at = now()
-		WHERE id = $1 AND deleted = FALSE
+		WHERE id = $1 AND deleted = FALSE AND (appeal_id IS NULL OR appeal_id=$2)
 	`, "Задача не найдена", taskID, appealID)
 }
 
@@ -542,13 +551,13 @@ func (r *PgRepository) RelinkApplicationAppeal(ctx context.Context, appID, fromA
 	return platform.ExecExpectingOne(ctx, r.db, `
 		UPDATE crm_applications SET appeal_id = $3, updated_at = now()
 		WHERE id = $1 AND deleted = FALSE
-		  AND (($2 = 0 AND appeal_id IS NULL) OR ($2 > 0 AND appeal_id = $2))
+		  AND (($2::bigint = 0 AND appeal_id IS NULL) OR ($2 > 0 AND appeal_id = $2))
 	`, "Заявка не найдена или не принадлежит исходному обращению", appID, fromAppealID, toAppealID)
 }
 
 func (r *PgRepository) RelinkCallAppeal(ctx context.Context, callID, fromAppealID, toAppealID, actorID int64) error {
 	if fromAppealID > 0 {
-		if _, err := r.db.Exec(ctx, `DELETE FROM crm_appeal_calls WHERE appeal_id = $1 AND call_id = $2`, fromAppealID, callID); err != nil {
+		if err := platform.ExecExpectingOne(ctx, r.db, `DELETE FROM crm_appeal_calls WHERE appeal_id = $1 AND call_id = $2`, "Связь уже изменена", fromAppealID, callID); err != nil {
 			return err
 		}
 	}
@@ -556,6 +565,9 @@ func (r *PgRepository) RelinkCallAppeal(ctx context.Context, callID, fromAppealI
 }
 
 func (r *PgRepository) CountAppealCompletionStats(ctx context.Context, appealID int64) (int, int, error) {
+	if _, err := r.db.Exec(ctx, "SELECT id FROM crm_appeals WHERE id=$1 FOR UPDATE", appealID); err != nil {
+		return 0, 0, err
+	}
 	var validCerts, openApps int
 	err := r.db.QueryRow(ctx, `
 		SELECT
@@ -578,7 +590,9 @@ func (r *PgRepository) UpdateCallTriage(ctx context.Context, callID int64, statu
 	`, "Звонок не найден", callID, status, reason, callbackOf)
 }
 
-func (r *PgRepository) ListTriageCalls(ctx context.Context, limit, offset int) ([]CallRecord, int, error) {
+const triageScope = `($2::bigint IS NULL OR c.subdivision_id=$2 OR EXISTS (SELECT 1 FROM crm_sip_accounts sa WHERE sa.abonent_id=cl.abonent_id AND sa.subdivision_id=$2))`
+
+func (r *PgRepository) ListTriageCalls(ctx context.Context, limit, offset int, sub *int64) ([]CallRecord, int, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -586,7 +600,7 @@ func (r *PgRepository) ListTriageCalls(ctx context.Context, limit, offset int) (
 		offset = 0
 	}
 	var total int
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM crm_calls WHERE triage_status = $1`, TriageStatusPending).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM crm_calls cl LEFT JOIN crm_contractors c ON c.id=cl.contractor_id WHERE cl.triage_status=$1 AND `+triageScope, TriageStatusPending, sub).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.Query(ctx, `
@@ -598,10 +612,8 @@ func (r *PgRepository) ListTriageCalls(ctx context.Context, limit, offset int) (
 		       cl.started_at, cl.answer_time, cl.ended_at, cl.created_at, cl.updated_at
 		FROM crm_calls cl
 		LEFT JOIN crm_contractors c ON c.id = cl.contractor_id
-		WHERE cl.triage_status = $1
-		ORDER BY cl.started_at DESC, cl.id DESC
-		LIMIT $2 OFFSET $3
-	`, TriageStatusPending, limit, offset)
+		WHERE cl.triage_status = $1 AND `+triageScope+` ORDER BY cl.started_at DESC, cl.id DESC LIMIT $3 OFFSET $4
+	`, TriageStatusPending, sub, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -636,6 +648,9 @@ func appealPhoneDigits(s string) string {
 
 func (r *PgRepository) FindAppealsByPhone(ctx context.Context, phone string, includeClosed bool) ([]Appeal, error) {
 	digits := appealPhoneDigits(phone)
+	if len(digits) == 11 && (digits[0] == '7' || digits[0] == '8') {
+		digits = digits[1:]
+	}
 	if digits == "" {
 		return []Appeal{}, nil
 	}
@@ -660,9 +675,22 @@ func (r *PgRepository) FindAppealsByPhone(ctx context.Context, phone string, inc
 }
 
 func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*AppealReport, error) {
+	if pool, ok := r.db.(interface {
+		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	}); ok {
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback(context.Background())
+		return NewPgRepository(tx).readAppealReport(ctx, f)
+	}
+	return r.readAppealReport(ctx, f)
+}
+func (r *PgRepository) readAppealReport(ctx context.Context, f AppealFilter) (*AppealReport, error) {
 	whereSQL, args := buildAppealWhere(f)
 	rows, err := r.db.Query(ctx, `
-		SELECT ap.id, ap.started_at, ap.created_at, ap.closed_at,
+  SELECT ap.id, ap.started_at, ap.created_at, ap.closed_at,
 		       COALESCE(sub.name, ''), COALESCE(c.name, ''), ap.phone, ap.subject,
 		       ap.direction, ap.initiative, ap.initial_channel, ap.status, ap.outcome, ap.loss_reason
 		`+appealFromJoins+whereSQL+` ORDER BY ap.started_at ASC, ap.id ASC`, args...)
@@ -702,7 +730,7 @@ func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*
 	}
 
 	// Независимая агрегация звонков, заявок и актов без декартова произведения.
-	uniqueCalls := make(map[int64]struct{})
+
 	cRows, err := r.db.Query(ctx, `SELECT appeal_id, call_id FROM crm_appeal_calls WHERE appeal_id = ANY($1) ORDER BY call_id`, appealIDs)
 	if err != nil {
 		return nil, err
@@ -715,11 +743,13 @@ func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*
 		}
 		idx := appealIdx[apID]
 		report.Rows[idx].CallIDs = append(report.Rows[idx].CallIDs, callID)
-		uniqueCalls[callID] = struct{}{}
+
 	}
 	cRows.Close()
+	if err := cRows.Err(); err != nil {
+		return nil, err
+	}
 
-	uniqueApps := make(map[int64]struct{})
 	aRows, err := r.db.Query(ctx, `SELECT appeal_id, id FROM crm_applications WHERE appeal_id = ANY($1) AND deleted = FALSE ORDER BY id`, appealIDs)
 	if err != nil {
 		return nil, err
@@ -732,9 +762,12 @@ func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*
 		}
 		idx := appealIdx[apID]
 		report.Rows[idx].ApplicationIDs = append(report.Rows[idx].ApplicationIDs, appID)
-		uniqueApps[appID] = struct{}{}
+
 	}
 	aRows.Close()
+	if err := aRows.Err(); err != nil {
+		return nil, err
+	}
 
 	uniqueCerts := make(map[int64]float64)
 	certRows, err := r.db.Query(ctx, `
@@ -760,8 +793,26 @@ func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*
 		uniqueCerts[certID] = amount
 	}
 	certRows.Close()
+	if err := certRows.Err(); err != nil {
+		return nil, err
+	}
 
+	return summarizeAppeals(report.Rows, uniqueCerts), nil
+}
+func summarizeAppeals(rows []AppealReportRow, uniqueCerts map[int64]float64) *AppealReport {
+	report := &AppealReport{Rows: rows, TotalAppeals: len(rows), ClosedWithoutAppByLoss: map[string]int{}}
+	if len(rows) == 0 {
+		return report
+	}
+	uniqueCalls := map[int64]bool{}
+	uniqueApps := map[int64]bool{}
 	for _, row := range report.Rows {
+		for _, id := range row.CallIDs {
+			uniqueCalls[id] = true
+		}
+		for _, id := range row.ApplicationIDs {
+			uniqueApps[id] = true
+		}
 		if len(row.ApplicationIDs) > 0 {
 			report.WithApplication++
 		} else if row.Status == AppealStatusClosed {
@@ -783,5 +834,5 @@ func (r *PgRepository) BuildAppealReport(ctx context.Context, f AppealFilter) (*
 	}
 	rate := math.Round(float64(report.WithApplication)/float64(report.TotalAppeals)*10000) / 100
 	report.ConversionRate = &rate
-	return report, nil
+	return report
 }

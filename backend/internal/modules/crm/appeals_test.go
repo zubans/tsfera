@@ -163,7 +163,7 @@ func (f *fakeAppealRepo) UpdateCallTriage(ctx context.Context, callID int64, sta
 	f.triageCalls[callID] = CallTriageInput{TriageStatus: status, TriageReason: reason, CallbackOfCallID: callbackOf}
 	return nil
 }
-func (f *fakeAppealRepo) ListTriageCalls(ctx context.Context, limit, offset int) ([]CallRecord, int, error) {
+func (f *fakeAppealRepo) ListTriageCalls(ctx context.Context, limit, offset int, sub *int64) ([]CallRecord, int, error) {
 	return []CallRecord{}, 0, nil
 }
 func (f *fakeAppealRepo) FindAppealsByPhone(ctx context.Context, phone string, includeClosed bool) ([]Appeal, error) {
@@ -178,8 +178,8 @@ func TestAppealLifecycleAndRules(t *testing.T) {
 	svc := NewService(repo, nil, nil, nil, Config{}, nil)
 	ctx := context.Background()
 	auth := &platform.AuthContext{
-		UserID:      10,
-		Permissions: map[string]bool{"crm.appeal.relink": true},
+		UserID: 10, SubdivisionID: func() *int64 { v := int64(1); return &v }(),
+		Permissions: map[string]bool{"crm.appeal.relink": true, "crm.call.view": true, "crm.application.view": true},
 	}
 
 	// 1. Создание и закрытие консультации без заявки и акта
@@ -316,5 +316,112 @@ func TestAppealLifecycleAndRules(t *testing.T) {
 	}
 	if err := svc.UpdateCallTriage(ctx, auth, 77, CallTriageInput{TriageStatus: TriageStatusExcluded, TriageReason: "Спам"}); err != nil {
 		t.Fatalf("triage exclude: %v", err)
+	}
+}
+
+func (f *fakeAppealRepo) GetApplication(ctx context.Context, id int64) (*Application, error) {
+	if f.Repository != nil {
+		return f.Repository.GetApplication(ctx, id)
+	}
+	sub := int64(1)
+	return &Application{ID: id, EngineerID: 10, SubdivisionID: &sub}, nil
+}
+
+func TestAppealSharedCallAndSubdivision(t *testing.T) {
+	ctx := context.Background()
+	r := newFakeAppealRepo()
+	svc := NewService(r, nil, nil, nil, Config{}, nil)
+	sub := int64(7)
+	auth := &platform.AuthContext{UserID: 10, SubdivisionID: &sub, Permissions: map[string]bool{"crm.call.view": true}}
+	create := func(topic string, calls ...int64) *Appeal {
+		a, err := svc.CreateAppeal(ctx, auth, AppealInput{Subject: topic, CallIDs: calls, InitialChannel: AppealChannelSite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := create("Диагностика", 1, 2)
+	b := create("ТО", 2)
+	if len(r.callLinks[a.ID]) != 2 || len(r.callLinks[b.ID]) != 1 || !r.callLinks[b.ID][2] {
+		t.Fatal("shared call lost")
+	}
+	if err := svc.LinkCallToAppeal(ctx, auth, a.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if r.appeals[a.ID].InitialChannel != AppealChannelSite {
+		t.Fatal("callback replaced first channel")
+	}
+	other := int64(8)
+	auth.SubdivisionID = &other
+	if _, err := svc.GetAppealDetail(ctx, auth, a.ID); !errors.Is(err, platform.ErrForbidden) {
+		t.Fatalf("cross subdivision read: %v", err)
+	}
+	if err := svc.LinkCallToAppeal(ctx, auth, b.ID, 4); !errors.Is(err, platform.ErrForbidden) {
+		t.Fatalf("cross subdivision link: %v", err)
+	}
+}
+
+func TestAppealFunnelFixture(t *testing.T) {
+	rows := []AppealReportRow{
+		{AppealID: 1, CallIDs: []int64{1, 2}, ApplicationIDs: []int64{10, 11}, CertificateIDs: []int64{20, 21}},
+		{AppealID: 2, CallIDs: []int64{3}, ApplicationIDs: []int64{12}},
+		{AppealID: 3, CallIDs: []int64{3}, Status: AppealStatusClosed, Outcome: AppealOutcomeConsultation},
+	}
+	rep := summarizeAppeals(rows, map[int64]float64{20: 100, 21: 0})
+	if rep.TotalAppeals != 3 || rep.WithApplication != 2 || rep.WithCompletedCert != 1 || rep.UniqueCallsCount != 3 || rep.UniqueApplicationsCount != 3 || rep.UniqueCertificatesCount != 2 || rep.TotalAmount != 100 || rep.ConversionRate == nil || *rep.ConversionRate != 66.67 || rep.ClosedWithoutAppByLoss[AppealOutcomeConsultation] != 1 {
+		t.Fatalf("report: %+v", rep)
+	}
+	if summarizeAppeals(nil, nil).ConversionRate != nil {
+		t.Fatal("empty sample has a rate")
+	}
+	if summarizeAppeals(rows, map[int64]float64{20: 50, 21: 50}).TotalAmount != 100 {
+		t.Fatal("equal amounts deduplicated")
+	}
+}
+
+func TestAppealOfficeVisitAndMandatoryLink(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeAppealRepo()
+	repo.Repository = newMemRepo()
+	svc := NewService(repo, nil, nil, nil, Config{}, nil)
+	admin := &platform.AuthContext{UserID: 1, IsSuperAdmin: true}
+	start := time.Date(2027, 2, 3, 10, 0, 0, 0, time.UTC)
+	in := Application{ContractorID: 3, AddressID: 5, EngineerID: 10, PlanDatetimeFrom: start, PlanDatetimeTo: start.Add(time.Hour)}
+	if _, err := svc.CreateApplication(ctx, admin, in); !errors.Is(err, platform.ErrValidation) {
+		t.Fatalf("missing appeal: %v", err)
+	}
+	in.NewAppeal = &AppealInput{InitialChannel: AppealChannelVisit, Subject: "ТО", StartedAt: &start}
+	app, err := svc.CreateApplication(ctx, admin, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.AppealID == nil {
+		t.Fatal("missing association")
+	}
+	a := repo.appeals[*app.AppealID]
+	if a.InitialChannel != AppealChannelVisit || a.ContractorID == nil || *a.ContractorID != in.ContractorID || len(repo.callLinks[a.ID]) != 0 {
+		t.Fatalf("office visit: %+v", a)
+	}
+	if len(repo.events) != 2 || repo.events[1].Action != "application_linked" {
+		t.Fatal("missing application audit")
+	}
+}
+
+func TestAppealStartRequired(t *testing.T) {
+	for _, channel := range []string{AppealChannelPhone, AppealChannelSite} {
+		in := AppealInput{InitialChannel: channel, Initiative: "client", Phone: "123"}
+		if !hasAppealStart(in) {
+			t.Errorf("incoming %s request rejected", channel)
+		}
+		in.Phone = " "
+		if hasAppealStart(in) {
+			t.Errorf("missing contact accepted for %s", channel)
+		}
+	}
+	if hasAppealStart(AppealInput{InitialChannel: AppealChannelVisit, Initiative: "client", Phone: "123"}) {
+		t.Error("undated visit accepted")
+	}
+	if !hasAppealStart(AppealInput{CallIDs: []int64{1}}) {
+		t.Error("linked call rejected")
 	}
 }

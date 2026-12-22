@@ -251,6 +251,7 @@ export interface Certificate {
 }
 
 export interface Application {
+  appeal_id?:number|null
   phone_ids?: number[]
   workflow_status?: number
   incomplete?: boolean
@@ -989,7 +990,7 @@ export interface MyPlanSummary {
 
 export type AppealStatus = 'new' | 'in_progress' | 'closed'
 export type AppealOutcome = '' | 'completed' | 'consultation' | 'not_completed' | 'no_contact'
-export type AppealInitiative = 'client' | 'company'
+export type AppealInitiative = 'unknown' | 'client' | 'company'
 export type AppealChannel = 'phone' | 'site' | 'avito' | 'vk' | 'chat' | 'visit' | 'other'
 
 export interface Appeal {
@@ -1044,6 +1045,7 @@ export interface AppealEvent {
 }
 
 export interface CRMContact {
+  payload?: {url?: string}
   id: number
   source: string
   external_id: string

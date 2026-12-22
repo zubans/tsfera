@@ -469,20 +469,22 @@ func (h *Handler) legacyGetApplication(w http.ResponseWriter, r *http.Request) {
 }
 
 type legacyApplicationInput struct {
-	ContractorID    int64   `json:"contractor_id"`
-	AddressID       int64   `json:"address_id"`
-	TrafficSourceID *int64  `json:"traffic_source_id"`
-	Phones          []int64 `json:"phones"`
-	Phone           string  `json:"phone"`
-	TypesOfJob      []int64 `json:"types_of_job"`
-	DateFrom        string  `json:"date_from"`
-	DateTo          string  `json:"date_to"`
-	WorkWindowFrom  string  `json:"work_window_from"`
-	WorkWindowTo    string  `json:"work_window_to"`
-	Comment         string  `json:"comment"`
-	PlannedSum      float64 `json:"planned_sum"`
-	Equipments      []int64 `json:"equipments"`
-	Executors       []int64 `json:"executors"`
+	AppealID        *int64       `json:"appeal_id"`
+	NewAppeal       *AppealInput `json:"new_appeal"`
+	ContractorID    int64        `json:"contractor_id"`
+	AddressID       int64        `json:"address_id"`
+	TrafficSourceID *int64       `json:"traffic_source_id"`
+	Phones          []int64      `json:"phones"`
+	Phone           string       `json:"phone"`
+	TypesOfJob      []int64      `json:"types_of_job"`
+	DateFrom        string       `json:"date_from"`
+	DateTo          string       `json:"date_to"`
+	WorkWindowFrom  string       `json:"work_window_from"`
+	WorkWindowTo    string       `json:"work_window_to"`
+	Comment         string       `json:"comment"`
+	PlannedSum      float64      `json:"planned_sum"`
+	Equipments      []int64      `json:"equipments"`
+	Executors       []int64      `json:"executors"`
 }
 
 func (h *Handler) decodeLegacyApplicationInput(ctx context.Context, ac *platform.AuthContext, r *http.Request, isOffline bool) (Application, error) {
@@ -499,7 +501,7 @@ func (h *Handler) decodeLegacyApplicationInput(ctx context.Context, ac *platform
 		return Application{}, platform.NewValidation("Некорректная дата date_to", nil)
 	}
 
-	app := Application{
+	app := Application{AppealID: req.AppealID, NewAppeal: req.NewAppeal,
 		ContractorID:     req.ContractorID,
 		AddressID:        req.AddressID,
 		TrafficSourceID:  req.TrafficSourceID,
@@ -553,6 +555,15 @@ func (h *Handler) legacyCreateApplication(w http.ResponseWriter, r *http.Request
 	in, err := h.decodeLegacyApplicationInput(r.Context(), ac, r, isOffline)
 	if err != nil {
 		writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
+		return
+	}
+	if _, enabled := h.svc.repo.(AppealRepository); enabled && in.AppealID == nil && in.NewAppeal == nil {
+		id, err := h.svc.queueLegacyApplication(r.Context(), ac, r.Header.Get("Idempotency-Key"), in)
+		if err != nil {
+			writeLegacyResult(w, http.StatusUnprocessableEntity, nil, err)
+			return
+		}
+		platform.WriteJSON(w, http.StatusAccepted, map[string]any{"data": map[string]any{"intake_id": id, "status": "pending"}, "errors": []string{}})
 		return
 	}
 	out, err := h.svc.CreateApplication(r.Context(), ac, in)
@@ -905,14 +916,14 @@ func (h *Handler) legacyGetContract(w http.ResponseWriter, r *http.Request) {
 }
 
 type legacyContractInput struct {
-	ContractorID int64  `json:"contractor_id"`
-	AddressID    int64  `json:"address_id"`
-	Number       string `json:"number"`
-	DateFrom     string `json:"date_from"`
-	DateTo       string `json:"date_to"`
+	ContractorID int64   `json:"contractor_id"`
+	AddressID    int64   `json:"address_id"`
+	Number       string  `json:"number"`
+	DateFrom     string  `json:"date_from"`
+	DateTo       string  `json:"date_to"`
 	Sum          float64 `json:"sum"`
-	CategoryID   int    `json:"category_id"`
-	Comment      string `json:"comment"`
+	CategoryID   int     `json:"category_id"`
+	Comment      string  `json:"comment"`
 	Equipments   []struct {
 		EquipmentID  int64  `json:"equipment_id"`
 		SerialNumber string `json:"serial_number"`

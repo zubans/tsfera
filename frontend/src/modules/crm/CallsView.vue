@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppealLink from "./AppealLink.vue"
 import { ref, computed, onMounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -609,6 +610,7 @@ const missColumns = computed<DataTableColumns<MissCallPoolItem>>(() => [
 ])
 
 onMounted(async () => {
+  if(route.query.callId) await openMissedCallCard(Number(route.query.callId))
   if (route.query.tab === 'missed') {
     activeTab.value = 'missed'
   }
@@ -812,6 +814,7 @@ onMounted(async () => {
     </NTabs>
 
     <NModal v-model:show="callCardModalOpen" preset="card" title="Карточка звонка" style="width: 560px; max-width: 96vw">
+      <AppealLink v-if="editCall" :key="editCall.id" :call="editCall" :contractor="callCardForm.contractor_id"/>
       <div v-if="editCall" class="call-modal-meta">
         <span><b>{{ formatEndpoint(editCall.caller_phone).main }}</b> → {{ formatEndpoint(editCall.callee_phone).main }}</span>
         <span class="cell-muted-sm">{{ formatDateTime(editCall.started_at) }} · {{ formatDurationSec(editCall.duration_sec) }}</span>

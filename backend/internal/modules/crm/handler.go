@@ -889,6 +889,7 @@ func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 	from, _ := parseDateParam(r.URL.Query().Get("from"))
 	to, _ := parseDateParam(r.URL.Query().Get("to"))
 	items, err := h.svc.ListCertificates(r.Context(), ac, CertificateFilter{
+		Unlinked:      r.URL.Query().Get("unlinked") == "true",
 		From:          from,
 		To:            to,
 		EngineerID:    parseOptionalInt64(r.URL.Query().Get("engineer_id")),
@@ -1519,4 +1520,3 @@ func (h *Handler) listWorkers(w http.ResponseWriter, r *http.Request) {
 	}
 	platform.WriteJSON(w, http.StatusOK, items)
 }
-

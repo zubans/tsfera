@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppealPicker from "./AppealPicker.vue"
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -586,6 +587,9 @@ async function applyMove(payload: { ev: CalendarEvent; engineerId: number; start
   }
 }
 
+const appealId=ref<number|null>(null)
+const appealSubject=ref('')
+const appealChannel=ref('visit')
 async function openCreateModal(prefill?: {
   day?: Date
   contractorId?: number
@@ -595,6 +599,9 @@ async function openCreateModal(prefill?: {
   engineerId?: number
 }) {
   editId.value = null
+  appealId.value=null
+  appealSubject.value=''
+  appealChannel.value='visit'
   modalError.value = ''
   slotWarnings.value = []
   slotConfirmed.value = false
@@ -822,9 +829,12 @@ async function saveApplication() {
         body: JSON.stringify(payload)
       })
     } else {
+      const dutyOnly=appForm.value.is_duty&&!appForm.value.contractor_id&&!appForm.value.address_id
+      if(!dutyOnly&&!appealId.value&&!appealSubject.value.trim()){modalError.value='Выберите обращение или укажите тему нового';return}
+      const link=dutyOnly?{}:appealId.value?{appeal_id:appealId.value}:{new_appeal:{subject:appealSubject.value,initial_channel:appealChannel.value,initiative:'client',started_at:new Date().toISOString()}}
       await requestJSON('/api/v1/crm/applications', {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify({...payload,...link})
       })
     }
     modalOpen.value = false
@@ -903,11 +913,12 @@ onMounted(async () => {
   await loadMeta()
   metaReady.value = true
   await loadCalendar()
-  if (route.query.createContractorId && auth.hasPerm('crm.application.create')) {
+  if ((route.query.createContractorId || route.query.appealId) && auth.hasPerm('crm.application.create')) {
     await openCreateModal({
-      contractorId: Number(route.query.createContractorId),
+      contractorId: Number(route.query.createContractorId)||undefined,
       addressId: route.query.addressId ? Number(route.query.addressId) : undefined
     })
+    appealId.value=Number(route.query.appealId)||null
   }
 })
 </script>
@@ -1297,6 +1308,12 @@ onMounted(async () => {
         <div style="margin-top: 6px">Нажмите «Сохранить всё равно», если это согласовано.</div>
       </NAlert>
       <NForm label-placement="top">
+        <template v-if="!editId&&(!appForm.is_duty||appForm.contractor_id||appForm.address_id)">
+        <NFormItem label="Обращение клиента"><AppealPicker v-model="appealId" :contractor="appForm.contractor_id"/></NFormItem>
+        <NFormItem v-if="!appealId" label="Создать обращение вместе с заявкой">
+          <NInput v-model:value="appealSubject" placeholder="Тема обращения"/>
+          <NSelect v-model:value="appealChannel" :options="[{label:'Личный визит',value:'visit'},{label:'Телефон',value:'phone'},{label:'Сайт',value:'site'},{label:'Другое',value:'other'}]"/>
+        </NFormItem></template>
         <NFormItem label="Контрагент">
           <NSelect
             :value="appForm.contractor_id"
