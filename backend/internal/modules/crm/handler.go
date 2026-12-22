@@ -130,6 +130,8 @@ func (h *Handler) Mount(r chi.Router) {
 			cr.With(platform.RequirePermission("crm.task.delete")).Delete("/tasks/{id}", h.deleteTask)
 			cr.With(platform.RequireAnyPermission("crm.pool.manage", "crm.pool.view")).Get("/pool-settings", h.listPoolSettings)
 			cr.With(platform.RequireAnyPermission("crm.pool.manage", "crm.pool.update")).Post("/pool-settings", h.savePoolSetting)
+			cr.With(platform.RequireAnyPermission("crm.pool.manage", "crm.pool.view")).Get("/pool-settings/calls", h.callRules)
+			cr.With(platform.RequireAnyPermission("crm.pool.manage", "crm.pool.update")).Post("/pool-settings/calls", h.callRules)
 			cr.With(platform.RequirePermission("crm.pool.manage")).Post("/pool-settings/run", h.runTaskJobs)
 
 			// Звонки, пул пропущенных, SoftPhone, Подразделения, SIP
@@ -1518,4 +1520,3 @@ func (h *Handler) listWorkers(w http.ResponseWriter, r *http.Request) {
 	}
 	platform.WriteJSON(w, http.StatusOK, items)
 }
-
