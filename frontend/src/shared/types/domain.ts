@@ -986,3 +986,115 @@ export interface MyPlanSummary {
   today: PlanPeriodSummary
   month: PlanPeriodSummary
 }
+
+export type AppealStatus = 'new' | 'in_progress' | 'closed'
+export type AppealOutcome = '' | 'completed' | 'consultation' | 'not_completed' | 'no_contact'
+export type AppealInitiative = 'client' | 'company'
+export type AppealChannel = 'phone' | 'site' | 'avito' | 'vk' | 'chat' | 'visit' | 'other'
+
+export interface Appeal {
+  id: number
+  started_at: string
+  created_at: string
+  updated_at: string
+  closed_at?: string | null
+  contractor_id?: number | null
+  contractor_name?: string
+  phone: string
+  subdivision_id?: number | null
+  subdivision_name?: string
+  address_id?: number | null
+  address_text?: string
+  equipment_id?: number | null
+  equipment_name?: string
+  subject: string
+  description: string
+  direction: string
+  initiative: AppealInitiative
+  initial_channel: AppealChannel
+  traffic_source_id?: number | null
+  status: AppealStatus
+  responsible_user_id?: number | null
+  responsible_name?: string
+  next_action: string
+  next_action_due_at?: string | null
+  outcome: AppealOutcome
+  loss_reason: string
+  loss_comment: string
+  version: number
+  created_by: number
+  calls_count?: number
+  applications_count?: number
+  certificates_count?: number
+  tasks_count?: number
+}
+
+export interface AppealEvent {
+  id: number
+  appeal_id: number
+  actor_user_id?: number | null
+  actor_name?: string
+  actor_source: string
+  action: string
+  old_values?: Record<string, unknown>
+  new_values?: Record<string, unknown>
+  reason: string
+  operation_id: string
+  created_at: string
+}
+
+export interface CRMContact {
+  id: number
+  source: string
+  external_id: string
+  phone: string
+  contractor_id?: number | null
+  contacted_at: string
+  summary: string
+  triage_status: string
+  triage_reason: string
+  created_at: string
+}
+
+export interface AppealDetail extends Appeal {
+  calls: CallRecord[]
+  contacts: CRMContact[]
+  applications: Application[]
+  certificates: Certificate[]
+  tasks: Record<string, unknown>[]
+  events: AppealEvent[]
+}
+
+export interface AppealReportRow {
+  appeal_id: number
+  started_at: string
+  created_at: string
+  closed_at?: string | null
+  subdivision_name: string
+  contractor_name: string
+  phone: string
+  subject: string
+  direction: string
+  initiative: string
+  initial_channel: string
+  status: string
+  outcome: string
+  loss_reason: string
+  call_ids: number[]
+  application_ids: number[]
+  certificate_ids: number[]
+  total_amount: number
+}
+
+export interface AppealReport {
+  rows: AppealReportRow[]
+  total_appeals: number
+  with_application: number
+  with_completed_cert: number
+  closed_without_app_by_loss: Record<string, number>
+  unique_calls_count: number
+  unique_applications_count: number
+  unique_certificates_count: number
+  total_amount: number
+  conversion_rate?: number | null
+}

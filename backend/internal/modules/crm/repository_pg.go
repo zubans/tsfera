@@ -1367,13 +1367,13 @@ func (r *PgRepository) CreateApplication(ctx context.Context, app *Application) 
 			contractor_id, address_id, engineer_id, subdivision_id, traffic_source_id,
 			planned_sum, work_window_from, work_window_to, executor_ids, created_by,
 			plan_datetime_from, plan_datetime_to, status, is_complete, is_duty,
-			work_types, price_note, comment, special_notes, notes_viewed, equipment_ids, serial_numbers
-		) VALUES (NULLIF($1, 0),NULLIF($2, 0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+			work_types, price_note, comment, special_notes, notes_viewed, equipment_ids, serial_numbers, appeal_id
+		) VALUES (NULLIF($1, 0),NULLIF($2, 0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 		RETURNING id, created_at, updated_at
 	`, app.ContractorID, app.AddressID, app.EngineerID, app.SubdivisionID, app.TrafficSourceID,
 		app.PlannedSum, app.WorkWindowFrom, app.WorkWindowTo, ex, app.CreatedBy,
 		app.PlanDatetimeFrom, app.PlanDatetimeTo, app.Status, app.IsComplete, app.IsDuty,
-		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn,
+		wt, app.PriceNote, app.Comment, app.SpecialNotes, app.NotesViewed, eq, sn, app.AppealID,
 	).Scan(&app.ID, &app.CreatedAt, &app.UpdatedAt)
 }
 

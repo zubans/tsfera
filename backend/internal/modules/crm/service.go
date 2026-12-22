@@ -976,8 +976,32 @@ func (s *Service) CreateApplication(ctx context.Context, auth *platform.AuthCont
 	} else {
 		in.NotesViewed = true
 	}
+	if in.NewAppeal != nil && in.AppealID == nil {
+		na := *in.NewAppeal
+		if na.ContractorID == nil && in.ContractorID > 0 {
+			cid := in.ContractorID
+			na.ContractorID = &cid
+		}
+		if na.AddressID == nil && in.AddressID > 0 {
+			aid := in.AddressID
+			na.AddressID = &aid
+		}
+		if na.SubdivisionID == nil && in.SubdivisionID != nil {
+			na.SubdivisionID = in.SubdivisionID
+		}
+		ap, err := s.CreateAppeal(ctx, auth, na)
+		if err != nil {
+			return nil, err
+		}
+		in.AppealID = &ap.ID
+	}
 	if err := s.repo.CreateApplication(ctx, &in); err != nil {
 		return nil, err
+	}
+	if in.AppealID != nil && *in.AppealID > 0 {
+		if arepo, err := s.appealRepo(); err == nil {
+			s.recordAppealEvent(ctx, arepo, auth, *in.AppealID, "application_linked", nil, map[string]any{"application_id": in.ID}, "", "")
+		}
 	}
 	s.logChange(ctx, auth, "application", in.ID, "create", in)
 	timeStr := in.PlanDatetimeFrom.In(s.moscowLoc()).Format("02.01 15:04")

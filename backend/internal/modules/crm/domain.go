@@ -362,6 +362,8 @@ type Application struct {
 	ContractorName   string          `json:"contractor_name,omitempty"`
 	AddressID        int64           `json:"address_id"`
 	AddressText      string          `json:"address_text,omitempty"`
+	AppealID         *int64          `json:"appeal_id,omitempty"`
+	NewAppeal        *AppealInput    `json:"new_appeal,omitempty"`
 	EngineerID       int64           `json:"engineer_id"`
 	EngineerName     string          `json:"engineer_name,omitempty"`
 	EngineerColor    string          `json:"engineer_color,omitempty"`
@@ -499,6 +501,7 @@ type Task struct {
 	AddressID         *int64     `json:"address_id,omitempty"`
 	AddressText       string     `json:"address_text,omitempty"`
 	ApplicationID     *int64     `json:"application_id,omitempty"`
+	AppealID          *int64     `json:"appeal_id,omitempty"`
 	ContractID        *int64     `json:"contract_id,omitempty"`
 	PrevTaskID        *int64     `json:"prev_task_id,omitempty"`
 	TaskType          TaskType   `json:"task_type"`
@@ -549,6 +552,11 @@ type QueueUser struct {
 type CallRecord struct {
 	ID               int64           `json:"id"`
 	ExternalCallID   string          `json:"external_call_id"`
+	EntryID          string          `json:"entry_id,omitempty"`
+	TriageStatus     string          `json:"triage_status,omitempty"`
+	TriageReason     string          `json:"triage_reason,omitempty"`
+	CallbackOfCallID *int64          `json:"callback_of_call_id,omitempty"`
+	AppealIDs        []int64         `json:"appeal_ids,omitempty"`
 	AbonentID        string          `json:"abonent_id"`
 	ExtTrackingID    string          `json:"ext_tracking_id"`
 	Direction        string          `json:"direction"`

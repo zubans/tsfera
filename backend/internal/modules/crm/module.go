@@ -111,6 +111,13 @@ func (m *Module) Permissions() []platform.PermissionDef {
 		{Key: "crm.assignment.create", Group: "CRM", Resource: "assignment", Action: "create", Description: "Задачник: постановка задач себе и коллегам"},
 		{Key: "crm.assignment.view_all", Group: "CRM", Resource: "assignment", Action: "view_all", Description: "Задачник: журнал задач всех сотрудников"},
 		{Key: "crm.assignment.manage", Group: "CRM", Resource: "assignment", Action: "manage", Description: "Задачник: редактирование, переназначение и удаление любых задач"},
+		{Key: "crm.appeal.view", Group: "CRM", Resource: "appeal", Action: "view", Description: "Просмотр обращений клиентов"},
+		{Key: "crm.appeal.create", Group: "CRM", Resource: "appeal", Action: "create", Description: "Создание обращений клиентов"},
+		{Key: "crm.appeal.update", Group: "CRM", Resource: "appeal", Action: "update", Description: "Редактирование обращений и привязка контактов"},
+		{Key: "crm.appeal.close", Group: "CRM", Resource: "appeal", Action: "close", Description: "Закрытие обращений клиентов"},
+		{Key: "crm.appeal.reopen", Group: "CRM", Resource: "appeal", Action: "reopen", Description: "Переоткрытие обращений (гарантия / доделка)"},
+		{Key: "crm.appeal.relink", Group: "CRM", Resource: "appeal", Action: "relink", Description: "Перенос заявок и звонков между обращениями"},
+		{Key: "crm.appeal.report", Group: "CRM", Resource: "appeal", Action: "report", Description: "Отчёт и воронка по обращениям клиентов"},
 	}, refKindPermissions()...))
 }
 

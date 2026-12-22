@@ -31,7 +31,7 @@ func TestMangoSignatureAndSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.ExternalCallID != "mango:test-leg" || a.Direction != "inbound" {
+	if a.ExternalCallID != "mango:entry:group" || a.Direction != "inbound" {
 		t.Fatal("wrong event mapping")
 	}
 	if _, err = svc.HandleMangoWebhook(ctx, "call", event(2, "Connected")); err != nil {

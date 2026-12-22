@@ -19,6 +19,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/modules/chat/ChatWorkspaceView.vue')
   },
   {
+    path: '/crm/appeals',
+    name: 'crm-appeals',
+    meta: { perm: 'crm.appeal.view', title: 'Обращения клиентов' },
+    component: () => import('@/modules/crm/AppealsView.vue')
+  },
+  {
     path: '/crm/calendar',
     name: 'crm-calendar',
     meta: { perm: 'crm.application.view', title: 'Календарь заявок' },

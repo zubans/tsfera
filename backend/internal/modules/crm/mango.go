@@ -178,16 +178,21 @@ func (s *Service) HandleMangoWebhook(ctx context.Context, kind string, values ur
 	s.telephonyMu.Lock()
 	defer s.telephonyMu.Unlock()
 	id := "mango:" + event.CallID
+	if event.EntryID != "" {
+		id = "mango:entry:" + event.EntryID
+	}
 	previous, err := s.repo.GetCallByExternalID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if previous != nil {
 		var old struct {
-			Seq int64 `json:"mango_seq"`
+			Seq    int64  `json:"mango_seq"`
+			CallID string `json:"call_id"`
 		}
 		_ = json.Unmarshal(previous.RawPayload, &old)
-		if old.Seq >= seq {
+		// В рамках одного call_id игнорируем дубли и устаревшие seq; новый call_id с тем же entry_id — этап перевода.
+		if (old.CallID == "" || old.CallID == event.CallID) && old.Seq >= seq {
 			return previous, nil
 		}
 	}
@@ -225,7 +230,7 @@ func (s *Service) HandleMangoWebhook(ctx context.Context, kind string, values ur
 	if previous != nil && previous.EndedAt != nil && event.State != "Disconnected" {
 		return previous, nil
 	}
-	normalized, _ := json.Marshal(map[string]any{"provider": "mango", "mango_seq": seq, "entry_id": event.EntryID, "event": json.RawMessage(raw)})
+	normalized, _ := json.Marshal(map[string]any{"provider": "mango", "mango_seq": seq, "call_id": event.CallID, "entry_id": event.EntryID, "event": json.RawMessage(raw)})
 	return s.applyCallEvent(ctx, input, normalized)
 }
 

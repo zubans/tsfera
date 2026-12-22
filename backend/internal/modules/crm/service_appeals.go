@@ -1,0 +1,638 @@
+package crm
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/zubans/tsfera/backend/pkg/platform"
+)
+
+func newAppealRuleError(msg string) error {
+	return &platform.DomainError{Kind: platform.ErrRule, Message: msg}
+}
+
+func (s *Service) appealRepo() (AppealRepository, error) {
+	r, ok := s.repo.(AppealRepository)
+	if !ok {
+		return nil, platform.NewNotConfigured("Хранилище обращений не настроено")
+	}
+	return r, nil
+}
+
+func (s *Service) recordAppealEvent(ctx context.Context, repo AppealRepository, auth *platform.AuthContext, appealID int64, action string, oldVal, newVal any, reason, opID string) {
+	var actorID *int64
+	source := "system"
+	if auth != nil {
+		id := auth.UserID
+		actorID = &id
+		source = "user"
+	}
+	oldJSON, _ := json.Marshal(oldVal)
+	newJSON, _ := json.Marshal(newVal)
+	if oldVal == nil {
+		oldJSON = json.RawMessage(`{}`)
+	}
+	if newVal == nil {
+		newJSON = json.RawMessage(`{}`)
+	}
+	_ = repo.CreateAppealEvent(ctx, &AppealEvent{
+		AppealID:    appealID,
+		ActorUserID: actorID,
+		ActorSource: source,
+		Action:      action,
+		OldValues:   oldJSON,
+		NewValues:   newJSON,
+		Reason:      strings.TrimSpace(reason),
+		OperationID: opID,
+	})
+}
+
+func (s *Service) ListAppeals(ctx context.Context, auth *platform.AuthContext, f AppealFilter) ([]Appeal, int, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, 0, err
+	}
+	items, total, err := repo.ListAppeals(ctx, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.enrichAppealsUsers(ctx, items)
+	return items, total, nil
+}
+
+func (s *Service) enrichAppealsUsers(ctx context.Context, items []Appeal) {
+	if s.users == nil || len(items) == 0 {
+		return
+	}
+	cache := make(map[int64]string)
+	for i := range items {
+		if items[i].ResponsibleUserID == nil {
+			continue
+		}
+		uid := *items[i].ResponsibleUserID
+		if name, ok := cache[uid]; ok {
+			items[i].ResponsibleName = name
+			continue
+		}
+		if u, err := s.users.GetUserBrief(ctx, uid); err == nil && u != nil {
+			cache[uid] = u.FullName
+			items[i].ResponsibleName = u.FullName
+		}
+	}
+}
+
+func (s *Service) GetAppealDetail(ctx context.Context, auth *platform.AuthContext, id int64) (*AppealDetail, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	ap, err := repo.GetAppeal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if ap.ResponsibleUserID != nil && s.users != nil {
+		if u, err := s.users.GetUserBrief(ctx, *ap.ResponsibleUserID); err == nil && u != nil {
+			ap.ResponsibleName = u.FullName
+		}
+	}
+	calls, err := repo.ListAppealCalls(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	contacts, err := repo.ListAppealContacts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	apps, err := repo.ListAppealApplications(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	certs, err := repo.ListAppealCertificates(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := repo.ListAppealTasks(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	events, err := repo.ListAppealEvents(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.users != nil {
+		for i := range events {
+			if events[i].ActorUserID != nil {
+				if u, err := s.users.GetUserBrief(ctx, *events[i].ActorUserID); err == nil && u != nil {
+					events[i].ActorName = u.FullName
+				}
+			}
+		}
+	}
+	return &AppealDetail{
+		Appeal:       *ap,
+		Calls:        calls,
+		Contacts:     contacts,
+		Applications: apps,
+		Certificates: certs,
+		Tasks:        tasks,
+		Events:       events,
+	}, nil
+}
+
+func (s *Service) CreateAppeal(ctx context.Context, auth *platform.AuthContext, in AppealInput) (*Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	startedAt := s.now()
+	if in.StartedAt != nil && !in.StartedAt.IsZero() {
+		startedAt = *in.StartedAt
+	}
+	initiative := strings.TrimSpace(in.Initiative)
+	if initiative == "" {
+		initiative = AppealInitiativeClient
+	}
+	if !isValidAppealInitiative(initiative) {
+		return nil, platform.NewValidation("Некорректная инициатива обращения", map[string]string{"initiative": "допустимо client или company"})
+	}
+	channel := strings.TrimSpace(in.InitialChannel)
+	if channel == "" {
+		channel = AppealChannelPhone
+	}
+	if !isValidAppealChannel(channel) {
+		return nil, platform.NewValidation("Некорректный начальный канал обращения", map[string]string{"initial_channel": "неподдерживаемый канал"})
+	}
+
+	subID := in.SubdivisionID
+	if subID == nil && auth != nil && auth.SubdivisionID != nil {
+		v := *auth.SubdivisionID
+		subID = &v
+	}
+	status := AppealStatusNew
+	if in.ResponsibleUserID != nil && *in.ResponsibleUserID > 0 {
+		status = AppealStatusInProgress
+	}
+	var createdBy int64
+	if auth != nil {
+		createdBy = auth.UserID
+	}
+
+	ap := &Appeal{
+		StartedAt:         startedAt,
+		ContractorID:      in.ContractorID,
+		Phone:             strings.TrimSpace(in.Phone),
+		SubdivisionID:     subID,
+		AddressID:         in.AddressID,
+		EquipmentID:       in.EquipmentID,
+		Subject:           strings.TrimSpace(in.Subject),
+		Description:       strings.TrimSpace(in.Description),
+		Direction:         strings.TrimSpace(in.Direction),
+		Initiative:        initiative,
+		InitialChannel:    channel,
+		TrafficSourceID:   in.TrafficSourceID,
+		Status:            status,
+		ResponsibleUserID: in.ResponsibleUserID,
+		NextAction:        strings.TrimSpace(in.NextAction),
+		NextActionDueAt:   in.NextActionDueAt,
+		CreatedBy:         createdBy,
+	}
+	if err := repo.CreateAppeal(ctx, ap); err != nil {
+		return nil, err
+	}
+	for _, callID := range in.CallIDs {
+		if callID > 0 {
+			_ = repo.LinkCallToAppeal(ctx, ap.ID, callID, createdBy)
+		}
+	}
+	s.recordAppealEvent(ctx, repo, auth, ap.ID, "created", nil, map[string]any{
+		"status":          ap.Status,
+		"subject":         ap.Subject,
+		"initiative":      ap.Initiative,
+		"initial_channel": ap.InitialChannel,
+	}, "", "")
+	return repo.GetAppeal(ctx, ap.ID)
+}
+
+func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealInput) (*Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	cur, err := repo.GetAppeal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	oldSnap := map[string]any{
+		"subject":             cur.Subject,
+		"phone":               cur.Phone,
+		"contractor_id":       cur.ContractorID,
+		"responsible_user_id": cur.ResponsibleUserID,
+		"next_action":         cur.NextAction,
+	}
+	if in.StartedAt != nil && !in.StartedAt.IsZero() {
+		cur.StartedAt = *in.StartedAt
+	}
+	if in.ContractorID != nil {
+		cur.ContractorID = in.ContractorID
+	}
+	if in.Phone != "" {
+		cur.Phone = strings.TrimSpace(in.Phone)
+	}
+	if in.SubdivisionID != nil {
+		cur.SubdivisionID = in.SubdivisionID
+	}
+	if in.AddressID != nil {
+		cur.AddressID = in.AddressID
+	}
+	if in.EquipmentID != nil {
+		cur.EquipmentID = in.EquipmentID
+	}
+	if in.Subject != "" {
+		cur.Subject = strings.TrimSpace(in.Subject)
+	}
+	cur.Description = strings.TrimSpace(in.Description)
+	if in.Direction != "" {
+		cur.Direction = strings.TrimSpace(in.Direction)
+	}
+	if in.Initiative != "" {
+		if !isValidAppealInitiative(in.Initiative) {
+			return nil, platform.NewValidation("Некорректная инициатива", nil)
+		}
+		cur.Initiative = in.Initiative
+	}
+	if in.InitialChannel != "" {
+		if !isValidAppealChannel(in.InitialChannel) {
+			return nil, platform.NewValidation("Некорректный канал", nil)
+		}
+		cur.InitialChannel = in.InitialChannel
+	}
+	if in.TrafficSourceID != nil {
+		cur.TrafficSourceID = in.TrafficSourceID
+	}
+	if in.ResponsibleUserID != nil {
+		cur.ResponsibleUserID = in.ResponsibleUserID
+	}
+	cur.NextAction = strings.TrimSpace(in.NextAction)
+	cur.NextActionDueAt = in.NextActionDueAt
+
+	if err := repo.UpdateAppeal(ctx, cur, in.Version); err != nil {
+		return nil, err
+	}
+	s.recordAppealEvent(ctx, repo, auth, cur.ID, "updated", oldSnap, map[string]any{
+		"subject":             cur.Subject,
+		"phone":               cur.Phone,
+		"contractor_id":       cur.ContractorID,
+		"responsible_user_id": cur.ResponsibleUserID,
+		"next_action":         cur.NextAction,
+	}, "", "")
+	return repo.GetAppeal(ctx, cur.ID)
+}
+
+func (s *Service) TakeAppeal(ctx context.Context, auth *platform.AuthContext, id int64, responsibleUserID *int64, version int) (*Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	cur, err := repo.GetAppeal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status == AppealStatusClosed {
+		return nil, newAppealRuleError("Закрытое обращение нельзя взять в работу без переоткрытия")
+	}
+	uid := responsibleUserID
+	if (uid == nil || *uid == 0) && auth != nil && auth.UserID > 0 {
+		v := auth.UserID
+		uid = &v
+	}
+	if uid == nil || *uid == 0 {
+		return nil, platform.NewValidation("Для перевода в работу требуется ответственный сотрудник", map[string]string{"responsible_user_id": "обязательное поле"})
+	}
+	oldStatus := cur.Status
+	cur.Status = AppealStatusInProgress
+	cur.ResponsibleUserID = uid
+	if err := repo.UpdateAppeal(ctx, cur, version); err != nil {
+		return nil, err
+	}
+	s.recordAppealEvent(ctx, repo, auth, cur.ID, "taken",
+		map[string]any{"status": oldStatus},
+		map[string]any{"status": cur.Status, "responsible_user_id": *uid}, "", "")
+	return repo.GetAppeal(ctx, cur.ID)
+}
+
+func (s *Service) CloseAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealCloseInput) (*Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	cur, err := repo.GetAppeal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status == AppealStatusClosed {
+		return nil, newAppealRuleError("Обращение уже закрыто")
+	}
+	if !isValidAppealOutcome(in.Outcome) {
+		return nil, platform.NewValidation("Укажите корректный итог закрытия", map[string]string{"outcome": "неподдерживаемый итог"})
+	}
+	if in.Outcome == AppealOutcomeNotCompleted && strings.TrimSpace(in.LossReason) == "" {
+		return nil, platform.NewValidation("Для итога «Не дошло до выполнения» обязательна причина", map[string]string{"loss_reason": "обязательное поле"})
+	}
+	if in.Outcome == AppealOutcomeCompleted {
+		validCerts, openApps, err := repo.CountAppealCompletionStats(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if validCerts < 1 {
+			return nil, newAppealRuleError("Для закрытия с итогом «Выполнено» требуется хотя бы один действующий проведённый акт")
+		}
+		if openApps > 0 {
+			return nil, newAppealRuleError("Для закрытия с итогом «Выполнено» все заявки по обращению должны быть завершены или отменены")
+		}
+	}
+
+	now := s.now()
+	oldStatus := cur.Status
+	cur.Status = AppealStatusClosed
+	cur.ClosedAt = &now
+	cur.Outcome = in.Outcome
+	cur.LossReason = strings.TrimSpace(in.LossReason)
+	cur.LossComment = strings.TrimSpace(in.LossComment)
+	if cur.ResponsibleUserID == nil && auth != nil && auth.UserID > 0 {
+		v := auth.UserID
+		cur.ResponsibleUserID = &v
+	}
+	if err := repo.UpdateAppeal(ctx, cur, in.Version); err != nil {
+		return nil, err
+	}
+	s.recordAppealEvent(ctx, repo, auth, cur.ID, "closed",
+		map[string]any{"status": oldStatus},
+		map[string]any{"status": cur.Status, "outcome": cur.Outcome, "loss_reason": cur.LossReason, "closed_at": now},
+		cur.LossComment, "")
+	return repo.GetAppeal(ctx, cur.ID)
+}
+
+func (s *Service) ReopenAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealReopenInput) (*Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	cur, err := repo.GetAppeal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status != AppealStatusClosed {
+		return nil, newAppealRuleError("Переоткрыть можно только закрытое обращение")
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" {
+		return nil, platform.NewValidation("Укажите причину переоткрытия (гарантия / доделка)", map[string]string{"reason": "обязательное поле"})
+	}
+	prevSnap := map[string]any{
+		"status":      cur.Status,
+		"outcome":     cur.Outcome,
+		"loss_reason": cur.LossReason,
+		"closed_at":   cur.ClosedAt,
+	}
+	cur.Status = AppealStatusInProgress
+	cur.ClosedAt = nil
+	if in.ResponsibleUserID != nil && *in.ResponsibleUserID > 0 {
+		cur.ResponsibleUserID = in.ResponsibleUserID
+	} else if cur.ResponsibleUserID == nil && auth != nil && auth.UserID > 0 {
+		v := auth.UserID
+		cur.ResponsibleUserID = &v
+	}
+	if err := repo.UpdateAppeal(ctx, cur, in.Version); err != nil {
+		return nil, err
+	}
+	s.recordAppealEvent(ctx, repo, auth, cur.ID, "reopened", prevSnap,
+		map[string]any{"status": cur.Status, "responsible_user_id": cur.ResponsibleUserID}, reason, "")
+	return repo.GetAppeal(ctx, cur.ID)
+}
+
+func (s *Service) LinkCallToAppeal(ctx context.Context, auth *platform.AuthContext, appealID, callID int64) error {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return err
+	}
+	if _, err := repo.GetAppeal(ctx, appealID); err != nil {
+		return err
+	}
+	var actorID int64
+	if auth != nil {
+		actorID = auth.UserID
+	}
+	if err := repo.LinkCallToAppeal(ctx, appealID, callID, actorID); err != nil {
+		return err
+	}
+	s.recordAppealEvent(ctx, repo, auth, appealID, "call_linked", nil, map[string]any{"call_id": callID}, "", "")
+	return nil
+}
+
+func (s *Service) UnlinkCallFromAppeal(ctx context.Context, auth *platform.AuthContext, appealID, callID int64) error {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return err
+	}
+	if err := repo.UnlinkCallFromAppeal(ctx, appealID, callID); err != nil {
+		return err
+	}
+	s.recordAppealEvent(ctx, repo, auth, appealID, "call_unlinked", map[string]any{"call_id": callID}, nil, "", "")
+	return nil
+}
+
+func (s *Service) LinkTaskToAppeal(ctx context.Context, auth *platform.AuthContext, appealID, taskID int64) error {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return err
+	}
+	if _, err := repo.GetAppeal(ctx, appealID); err != nil {
+		return err
+	}
+	if err := repo.LinkTaskToAppeal(ctx, taskID, &appealID); err != nil {
+		return err
+	}
+	s.recordAppealEvent(ctx, repo, auth, appealID, "task_linked", nil, map[string]any{"task_id": taskID}, "", "")
+	return nil
+}
+
+func (s *Service) CreateAppealContact(ctx context.Context, auth *platform.AuthContext, appealID int64, in CRMContact) (*CRMContact, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := repo.GetAppeal(ctx, appealID); err != nil {
+		return nil, err
+	}
+	if in.Source == "" {
+		in.Source = AppealChannelOther
+	}
+	if in.ContactedAt.IsZero() {
+		in.ContactedAt = s.now()
+	}
+	in.TriageStatus = TriageStatusLinked
+	if err := repo.CreateContact(ctx, &in); err != nil {
+		return nil, err
+	}
+	var actorID int64
+	if auth != nil {
+		actorID = auth.UserID
+	}
+	if err := repo.LinkContactToAppeal(ctx, appealID, in.ID, actorID); err != nil {
+		return nil, err
+	}
+	s.recordAppealEvent(ctx, repo, auth, appealID, "contact_linked", nil, map[string]any{"contact_id": in.ID, "source": in.Source}, "", "")
+	return &in, nil
+}
+
+func (s *Service) RelinkAppealEntity(ctx context.Context, auth *platform.AuthContext, in AppealRelinkInput) error {
+	if err := requireCapability(auth, "crm.appeal.relink"); err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" {
+		return platform.NewValidation("Причина переноса связи обязательна", map[string]string{"reason": "обязательное поле"})
+	}
+	if in.EntityID <= 0 || in.ToAppealID <= 0 || in.FromAppealID == in.ToAppealID {
+		return platform.NewValidation("Укажите корректные идентификаторы сущности и целевого обращения", nil)
+	}
+	repo, err := s.appealRepo()
+	if err != nil {
+		return err
+	}
+	if _, err := repo.GetAppeal(ctx, in.ToAppealID); err != nil {
+		return err
+	}
+	if in.FromAppealID > 0 {
+		if _, err := repo.GetAppeal(ctx, in.FromAppealID); err != nil {
+			return err
+		}
+	}
+	var actorID int64
+	if auth != nil {
+		actorID = auth.UserID
+	}
+	opID := fmt.Sprintf("relink-%d-%d", s.now().UnixNano(), in.EntityID)
+	switch in.EntityType {
+	case "application":
+		if err := repo.RelinkApplicationAppeal(ctx, in.EntityID, in.FromAppealID, in.ToAppealID); err != nil {
+			return err
+		}
+	case "call":
+		if err := repo.RelinkCallAppeal(ctx, in.EntityID, in.FromAppealID, in.ToAppealID, actorID); err != nil {
+			return err
+		}
+	default:
+		return platform.NewValidation("Поддерживается перенос только application или call", map[string]string{"entity_type": "ожидается application или call"})
+	}
+	payload := map[string]any{
+		"entity_type":    in.EntityType,
+		"entity_id":      in.EntityID,
+		"from_appeal_id": in.FromAppealID,
+		"to_appeal_id":   in.ToAppealID,
+	}
+	if in.FromAppealID > 0 {
+		s.recordAppealEvent(ctx, repo, auth, in.FromAppealID, "relinked_out", payload, nil, reason, opID)
+	}
+	s.recordAppealEvent(ctx, repo, auth, in.ToAppealID, "relinked_in", nil, payload, reason, opID)
+	return nil
+}
+
+func (s *Service) UpdateCallTriage(ctx context.Context, auth *platform.AuthContext, callID int64, in CallTriageInput) error {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return err
+	}
+	if in.TriageStatus == TriageStatusExcluded && strings.TrimSpace(in.TriageReason) == "" {
+		return platform.NewValidation("При исключении звонка из очереди укажите причину (спам, ошибка номера, внутренний)", map[string]string{"triage_reason": "обязательное поле"})
+	}
+	if in.TriageStatus == "" {
+		in.TriageStatus = TriageStatusPending
+	}
+	return repo.UpdateCallTriage(ctx, callID, in.TriageStatus, strings.TrimSpace(in.TriageReason), in.CallbackOfCallID)
+}
+
+func (s *Service) ListTriageCalls(ctx context.Context, auth *platform.AuthContext, limit, offset int) ([]CallRecord, int, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, 0, err
+	}
+	return repo.ListTriageCalls(ctx, limit, offset)
+}
+
+func (s *Service) FindAppealCandidatesByPhone(ctx context.Context, auth *platform.AuthContext, phone string, includeClosed bool) ([]Appeal, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	items, err := repo.FindAppealsByPhone(ctx, phone, includeClosed)
+	if err != nil {
+		return nil, err
+	}
+	s.enrichAppealsUsers(ctx, items)
+	return items, nil
+}
+
+func (s *Service) BuildAppealReport(ctx context.Context, auth *platform.AuthContext, f AppealFilter) (*AppealReport, error) {
+	repo, err := s.appealRepo()
+	if err != nil {
+		return nil, err
+	}
+	return repo.BuildAppealReport(ctx, f)
+}
+
+func (s *Service) ExportAppealReportCSV(ctx context.Context, auth *platform.AuthContext, f AppealFilter) ([]byte, error) {
+	rep, err := s.BuildAppealReport(ctx, auth, f)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM для Excel
+	w := csv.NewWriter(&buf)
+	w.Comma = ';'
+	_ = w.Write([]string{
+		"ID", "Дата начала", "Дата создания", "Дата закрытия", "Подразделение", "Клиент", "Телефон",
+		"Тема", "Направление", "Инициатива", "Канал", "Статус", "Итог", "Причина отказа",
+		"ID звонков", "ID заявок", "ID актов", "Сумма",
+	})
+	joinIDs := func(ids []int64) string {
+		parts := make([]string, len(ids))
+		for i, id := range ids {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		return strings.Join(parts, ",")
+	}
+	for _, row := range rep.Rows {
+		closedStr := ""
+		if row.ClosedAt != nil {
+			closedStr = row.ClosedAt.In(s.moscowLoc()).Format("2006-01-02 15:04")
+		}
+		_ = w.Write([]string{
+			strconv.FormatInt(row.AppealID, 10),
+			row.StartedAt.In(s.moscowLoc()).Format("2006-01-02 15:04"),
+			row.CreatedAt.In(s.moscowLoc()).Format("2006-01-02 15:04"),
+			closedStr,
+			row.SubdivisionName,
+			row.ContractorName,
+			row.Phone,
+			row.Subject,
+			row.Direction,
+			row.Initiative,
+			row.InitialChannel,
+			row.Status,
+			row.Outcome,
+			row.LossReason,
+			joinIDs(row.CallIDs),
+			joinIDs(row.ApplicationIDs),
+			joinIDs(row.CertificateIDs),
+			fmt.Sprintf("%.2f", row.TotalAmount),
+		})
+	}
+	w.Flush()
+	return buf.Bytes(), w.Error()
+}
