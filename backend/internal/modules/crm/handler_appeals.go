@@ -135,7 +135,7 @@ func (h *Handler) updateAppeal(w http.ResponseWriter, r *http.Request) {
 		platform.WriteError(w, h.logger, err)
 		return
 	}
-	var in AppealInput
+	var in AppealUpdateInput
 	if err := platform.DecodeJSON(r, &in); err != nil {
 		platform.WriteError(w, h.logger, err)
 		return

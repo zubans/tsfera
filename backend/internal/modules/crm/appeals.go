@@ -174,6 +174,27 @@ type AppealInput struct {
 	CallIDs           []int64    `json:"call_ids,omitempty"`
 }
 
+// AppealUpdateInput — частичное обновление карточки обращения (nil = поле не изменяется).
+type AppealUpdateInput struct {
+	StartedAt            *time.Time `json:"started_at,omitempty"`
+	ContractorID         *int64     `json:"contractor_id,omitempty"`
+	Phone                *string    `json:"phone,omitempty"`
+	SubdivisionID        *int64     `json:"subdivision_id,omitempty"`
+	AddressID            *int64     `json:"address_id,omitempty"`
+	EquipmentID          *int64     `json:"equipment_id,omitempty"`
+	Subject              *string    `json:"subject,omitempty"`
+	Description          *string    `json:"description,omitempty"`
+	Direction            *string    `json:"direction,omitempty"`
+	Initiative           *string    `json:"initiative,omitempty"`
+	InitialChannel       *string    `json:"initial_channel,omitempty"`
+	TrafficSourceID      *int64     `json:"traffic_source_id,omitempty"`
+	ResponsibleUserID    *int64     `json:"responsible_user_id,omitempty"`
+	NextAction           *string    `json:"next_action,omitempty"`
+	NextActionDueAt      *time.Time `json:"next_action_due_at,omitempty"`
+	ClearNextActionDueAt bool       `json:"clear_next_action_due_at,omitempty"`
+	Version              int        `json:"version"`
+}
+
 // AppealCloseInput — входные данные закрытия обращения.
 type AppealCloseInput struct {
 	Outcome     string `json:"outcome"`

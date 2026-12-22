@@ -19,6 +19,7 @@ type fakeAppealRepo struct {
 	openApps     map[int64]int
 	relinkedApps map[int64]int64
 	triageCalls  map[int64]CallTriageInput
+	failCallID   int64
 }
 
 func newFakeAppealRepo() *fakeAppealRepo {
@@ -61,7 +62,25 @@ func (f *fakeAppealRepo) CreateAppeal(ctx context.Context, a *Appeal) error {
 	return nil
 }
 
+func (f *fakeAppealRepo) CreateAppealWithCalls(ctx context.Context, a *Appeal, callIDs []int64, createdBy int64) error {
+	for _, cid := range callIDs {
+		if f.failCallID > 0 && cid == f.failCallID {
+			return platform.NewNotFound("Звонок не найден")
+		}
+	}
+	if err := f.CreateAppeal(ctx, a); err != nil {
+		return err
+	}
+	for _, cid := range callIDs {
+		_ = f.LinkCallToAppeal(ctx, a.ID, cid, createdBy)
+	}
+	return nil
+}
+
 func (f *fakeAppealRepo) UpdateAppeal(ctx context.Context, a *Appeal, expectedVersion int) error {
+	if expectedVersion <= 0 {
+		return platform.NewValidation("Укажите актуальную версию карточки", nil)
+	}
 	cur, ok := f.appeals[a.ID]
 	if !ok {
 		return platform.NewNotFound("Обращение не найдено")
@@ -226,9 +245,53 @@ func TestAppealLifecycleAndRules(t *testing.T) {
 		t.Fatalf("expected in_progress after reopen, got %s", ap2.Status)
 	}
 
-	// 6. Конфликт версий -> 409 Conflict
-	if _, err := svc.UpdateAppeal(ctx, auth, ap2.ID, AppealInput{Subject: "Устаревшая версия", Version: 1}); !errors.Is(err, platform.ErrConflict) {
+	// 6. Конфликт версий -> 409 Conflict; нулевая версия -> 422 Validation
+	staleSubj := "Устаревшая версия"
+	if _, err := svc.UpdateAppeal(ctx, auth, ap2.ID, AppealUpdateInput{Subject: &staleSubj, Version: 1}); !errors.Is(err, platform.ErrConflict) {
 		t.Fatalf("expected ErrConflict, got %v", err)
+	}
+	if _, err := svc.UpdateAppeal(ctx, auth, ap2.ID, AppealUpdateInput{Subject: &staleSubj, Version: 0}); !errors.Is(err, platform.ErrValidation) {
+		t.Fatalf("expected ErrValidation for version=0, got %v", err)
+	}
+
+	// 6b. Частичное редактирование не стирает description/next_action и запрещает менять initial_channel
+	desc := "Важное описание"
+	nextAct := "Перезвонить завтра"
+	ap2, err = svc.UpdateAppeal(ctx, auth, ap2.ID, AppealUpdateInput{Description: &desc, NextAction: &nextAct, Version: ap2.Version})
+	if err != nil {
+		t.Fatalf("set description: %v", err)
+	}
+	newSubj := "Ремонт котла (уточнено)"
+	ap2, err = svc.UpdateAppeal(ctx, auth, ap2.ID, AppealUpdateInput{Subject: &newSubj, Version: ap2.Version})
+	if err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	if ap2.Description != desc || ap2.NextAction != nextAct {
+		t.Fatalf("partial update wiped fields: desc=%q next=%q", ap2.Description, ap2.NextAction)
+	}
+	otherCh := AppealChannelAvito
+	if _, err := svc.UpdateAppeal(ctx, auth, ap2.ID, AppealUpdateInput{InitialChannel: &otherCh, Version: ap2.Version}); !errors.Is(err, platform.ErrValidation) {
+		t.Fatalf("expected ErrValidation on initial_channel change, got %v", err)
+	}
+
+	// 6c. Ошибка привязки звонка при создании откатывает создание обращения
+	repo.failCallID = 999
+	beforeCount := len(repo.appeals)
+	if _, err := svc.CreateAppeal(ctx, auth, AppealInput{Phone: "+79990009988", Subject: "Со звонком", CallIDs: []int64{999}}); err == nil {
+		t.Fatalf("expected error on failed call link")
+	}
+	if len(repo.appeals) != beforeCount {
+		t.Fatalf("appeal was created despite call link error")
+	}
+
+	// 6d. При закрытии консультации переданный loss_reason очищается
+	ap3, _ := svc.CreateAppeal(ctx, auth, AppealInput{Phone: "+79991234567", Subject: "Консультация 2"})
+	ap3, err = svc.CloseAppeal(ctx, auth, ap3.ID, AppealCloseInput{Outcome: AppealOutcomeConsultation, LossReason: "price", Version: ap3.Version})
+	if err != nil {
+		t.Fatalf("close ap3: %v", err)
+	}
+	if ap3.LossReason != "" {
+		t.Fatalf("expected empty loss_reason for consultation, got %q", ap3.LossReason)
 	}
 
 	// 7. Перенос заявки без права -> 403 Forbidden; с правом -> успех + аудит в обеих карточках

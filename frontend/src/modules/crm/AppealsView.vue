@@ -155,6 +155,24 @@ const closeForm = reactive({ outcome: 'consultation', loss_reason: '', loss_comm
 const reopenModal = ref(false)
 const reopenReason = ref('')
 
+function resetCloseForm() {
+  closeForm.outcome = 'consultation'
+  closeForm.loss_reason = ''
+  closeForm.loss_comment = ''
+}
+
+function openCloseModal() {
+  resetCloseForm()
+  closeModal.value = true
+}
+
+function onCloseOutcomeChange(val: string) {
+  closeForm.outcome = val
+  if (val !== 'not_completed') {
+    closeForm.loss_reason = ''
+  }
+}
+
 async function openDetail(id: number) {
   try {
     detail.value = await requestJSON<AppealDetail>(`/api/v1/crm/appeals/${id}`)
@@ -186,12 +204,13 @@ async function submitClose() {
       method: 'POST',
       body: JSON.stringify({
         outcome: closeForm.outcome,
-        loss_reason: closeForm.loss_reason,
+        loss_reason: closeForm.outcome === 'not_completed' ? closeForm.loss_reason : '',
         loss_comment: closeForm.loss_comment,
         version: detail.value.version
       })
     })
     closeModal.value = false
+    resetCloseForm()
     message.success('Обращение закрыто')
     await openDetail(detail.value.id)
     await loadAppeals()
@@ -403,7 +422,7 @@ onMounted(() => {
           <NButton v-if="detail.status === 'new' && auth.hasPerm('crm.appeal.update')" size="small" type="primary" @click="takeAppeal">
             Взять в работу
           </NButton>
-          <NButton v-if="detail.status !== 'closed' && auth.hasPerm('crm.appeal.close')" size="small" type="success" @click="closeModal = true">
+          <NButton v-if="detail.status !== 'closed' && auth.hasPerm('crm.appeal.close')" size="small" type="success" @click="openCloseModal">
             Закрыть
           </NButton>
           <NButton v-if="detail.status === 'closed' && auth.hasPerm('crm.appeal.reopen')" size="small" type="warning" @click="reopenModal = true">
@@ -438,10 +457,10 @@ onMounted(() => {
       </NDrawerContent>
     </NDrawer>
 
-    <NModal v-model:show="closeModal" preset="card" title="Закрытие обращения" style="max-width: 460px">
+    <NModal v-model:show="closeModal" preset="card" title="Закрытие обращения" style="max-width: 460px" @after-leave="resetCloseForm">
       <NForm label-placement="top">
         <NFormItem label="Итог">
-          <NSelect v-model:value="closeForm.outcome" :options="outcomeOptions" />
+          <NSelect :value="closeForm.outcome" :options="outcomeOptions" @update:value="onCloseOutcomeChange" />
         </NFormItem>
         <NFormItem v-if="closeForm.outcome === 'not_completed'" label="Причина отказа">
           <NSelect v-model:value="closeForm.loss_reason" :options="lossReasonOptions" />
@@ -450,7 +469,7 @@ onMounted(() => {
           <NInput v-model:value="closeForm.loss_comment" type="textarea" :rows="2" />
         </NFormItem>
         <NSpace justify="end">
-          <NButton @click="closeModal = false">Отмена</NButton>
+          <NButton @click="closeModal = false; resetCloseForm()">Отмена</NButton>
           <NButton type="primary" @click="submitClose">Закрыть обращение</NButton>
         </NSpace>
       </NForm>

@@ -201,12 +201,13 @@ func (s *Service) CreateAppeal(ctx context.Context, auth *platform.AuthContext, 
 		NextActionDueAt:   in.NextActionDueAt,
 		CreatedBy:         createdBy,
 	}
-	if err := repo.CreateAppeal(ctx, ap); err != nil {
-		return nil, err
-	}
-	for _, callID := range in.CallIDs {
-		if callID > 0 {
-			_ = repo.LinkCallToAppeal(ctx, ap.ID, callID, createdBy)
+	if len(in.CallIDs) > 0 {
+		if err := repo.CreateAppealWithCalls(ctx, ap, in.CallIDs, createdBy); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := repo.CreateAppeal(ctx, ap); err != nil {
+			return nil, err
 		}
 	}
 	s.recordAppealEvent(ctx, repo, auth, ap.ID, "created", nil, map[string]any{
@@ -218,7 +219,10 @@ func (s *Service) CreateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	return repo.GetAppeal(ctx, ap.ID)
 }
 
-func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealInput) (*Appeal, error) {
+func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealUpdateInput) (*Appeal, error) {
+	if in.Version <= 0 {
+		return nil, platform.NewValidation("Укажите актуальную версию карточки обращения", map[string]string{"version": "должно быть больше 0"})
+	}
 	repo, err := s.appealRepo()
 	if err != nil {
 		return nil, err
@@ -227,9 +231,13 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	if err != nil {
 		return nil, err
 	}
+	if in.InitialChannel != nil && strings.TrimSpace(*in.InitialChannel) != "" && strings.TrimSpace(*in.InitialChannel) != cur.InitialChannel {
+		return nil, platform.NewValidation("Первоначальный канал обращения нельзя изменить", map[string]string{"initial_channel": "изменение запрещено"})
+	}
 	oldSnap := map[string]any{
 		"subject":             cur.Subject,
 		"phone":               cur.Phone,
+		"description":         cur.Description,
 		"contractor_id":       cur.ContractorID,
 		"responsible_user_id": cur.ResponsibleUserID,
 		"next_action":         cur.NextAction,
@@ -240,8 +248,8 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	if in.ContractorID != nil {
 		cur.ContractorID = in.ContractorID
 	}
-	if in.Phone != "" {
-		cur.Phone = strings.TrimSpace(in.Phone)
+	if in.Phone != nil {
+		cur.Phone = strings.TrimSpace(*in.Phone)
 	}
 	if in.SubdivisionID != nil {
 		cur.SubdivisionID = in.SubdivisionID
@@ -252,24 +260,21 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	if in.EquipmentID != nil {
 		cur.EquipmentID = in.EquipmentID
 	}
-	if in.Subject != "" {
-		cur.Subject = strings.TrimSpace(in.Subject)
+	if in.Subject != nil {
+		cur.Subject = strings.TrimSpace(*in.Subject)
 	}
-	cur.Description = strings.TrimSpace(in.Description)
-	if in.Direction != "" {
-		cur.Direction = strings.TrimSpace(in.Direction)
+	if in.Description != nil {
+		cur.Description = strings.TrimSpace(*in.Description)
 	}
-	if in.Initiative != "" {
-		if !isValidAppealInitiative(in.Initiative) {
+	if in.Direction != nil {
+		cur.Direction = strings.TrimSpace(*in.Direction)
+	}
+	if in.Initiative != nil {
+		initVal := strings.TrimSpace(*in.Initiative)
+		if !isValidAppealInitiative(initVal) {
 			return nil, platform.NewValidation("Некорректная инициатива", nil)
 		}
-		cur.Initiative = in.Initiative
-	}
-	if in.InitialChannel != "" {
-		if !isValidAppealChannel(in.InitialChannel) {
-			return nil, platform.NewValidation("Некорректный канал", nil)
-		}
-		cur.InitialChannel = in.InitialChannel
+		cur.Initiative = initVal
 	}
 	if in.TrafficSourceID != nil {
 		cur.TrafficSourceID = in.TrafficSourceID
@@ -277,8 +282,14 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	if in.ResponsibleUserID != nil {
 		cur.ResponsibleUserID = in.ResponsibleUserID
 	}
-	cur.NextAction = strings.TrimSpace(in.NextAction)
-	cur.NextActionDueAt = in.NextActionDueAt
+	if in.NextAction != nil {
+		cur.NextAction = strings.TrimSpace(*in.NextAction)
+	}
+	if in.ClearNextActionDueAt {
+		cur.NextActionDueAt = nil
+	} else if in.NextActionDueAt != nil {
+		cur.NextActionDueAt = in.NextActionDueAt
+	}
 
 	if err := repo.UpdateAppeal(ctx, cur, in.Version); err != nil {
 		return nil, err
@@ -286,6 +297,7 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 	s.recordAppealEvent(ctx, repo, auth, cur.ID, "updated", oldSnap, map[string]any{
 		"subject":             cur.Subject,
 		"phone":               cur.Phone,
+		"description":         cur.Description,
 		"contractor_id":       cur.ContractorID,
 		"responsible_user_id": cur.ResponsibleUserID,
 		"next_action":         cur.NextAction,
@@ -294,6 +306,9 @@ func (s *Service) UpdateAppeal(ctx context.Context, auth *platform.AuthContext, 
 }
 
 func (s *Service) TakeAppeal(ctx context.Context, auth *platform.AuthContext, id int64, responsibleUserID *int64, version int) (*Appeal, error) {
+	if version <= 0 {
+		return nil, platform.NewValidation("Укажите актуальную версию карточки обращения", map[string]string{"version": "должно быть больше 0"})
+	}
 	repo, err := s.appealRepo()
 	if err != nil {
 		return nil, err
@@ -326,6 +341,9 @@ func (s *Service) TakeAppeal(ctx context.Context, auth *platform.AuthContext, id
 }
 
 func (s *Service) CloseAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealCloseInput) (*Appeal, error) {
+	if in.Version <= 0 {
+		return nil, platform.NewValidation("Укажите актуальную версию карточки обращения", map[string]string{"version": "должно быть больше 0"})
+	}
 	repo, err := s.appealRepo()
 	if err != nil {
 		return nil, err
@@ -361,7 +379,12 @@ func (s *Service) CloseAppeal(ctx context.Context, auth *platform.AuthContext, i
 	cur.Status = AppealStatusClosed
 	cur.ClosedAt = &now
 	cur.Outcome = in.Outcome
-	cur.LossReason = strings.TrimSpace(in.LossReason)
+	if in.Outcome == AppealOutcomeNotCompleted {
+		cur.LossReason = strings.TrimSpace(in.LossReason)
+	} else {
+		// Причина отказа применима только к итогу «Не дошло до выполнения».
+		cur.LossReason = ""
+	}
 	cur.LossComment = strings.TrimSpace(in.LossComment)
 	if cur.ResponsibleUserID == nil && auth != nil && auth.UserID > 0 {
 		v := auth.UserID
@@ -378,6 +401,9 @@ func (s *Service) CloseAppeal(ctx context.Context, auth *platform.AuthContext, i
 }
 
 func (s *Service) ReopenAppeal(ctx context.Context, auth *platform.AuthContext, id int64, in AppealReopenInput) (*Appeal, error) {
+	if in.Version <= 0 {
+		return nil, platform.NewValidation("Укажите актуальную версию карточки обращения", map[string]string{"version": "должно быть больше 0"})
+	}
 	repo, err := s.appealRepo()
 	if err != nil {
 		return nil, err
