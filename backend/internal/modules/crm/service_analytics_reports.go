@@ -394,6 +394,11 @@ func (s *Service) SaveAppSetting(ctx context.Context, auth *platform.AuthContext
 	if strings.TrimSpace(name) == "" {
 		name = key
 	}
+	if key == estimateKey {
+		if _, err := parseTariff(data); err != nil {
+			return nil, err
+		}
+	}
 	setting := &AppSetting{Key: key, Name: strings.TrimSpace(name), Data: data}
 	if err := s.repo.SaveAppSetting(ctx, setting); err != nil {
 		return nil, err

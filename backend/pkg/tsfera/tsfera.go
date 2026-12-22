@@ -45,6 +45,7 @@ type Config struct {
 	MTSBaseURL             string
 	MTSAPIToken            string
 	DaDataAPIKey           string
+	OSRMBaseURL            string
 	DaDataBaseURL          string
 	CloudPaymentsPublicID  string
 	CloudPaymentsAPISecret string
@@ -152,6 +153,7 @@ func newPlatformWithRepos(_ context.Context, cfg Config, repos repositories) (*P
 		MTSBaseURL:             cfg.MTSBaseURL,
 		MTSAPIToken:            cfg.MTSAPIToken,
 		DaDataAPIKey:           cfg.DaDataAPIKey,
+		OSRMBaseURL:            cfg.OSRMBaseURL,
 		DaDataBaseURL:          cfg.DaDataBaseURL,
 		CloudPaymentsPublicID:  cfg.CloudPaymentsPublicID,
 		CloudPaymentsAPISecret: cfg.CloudPaymentsAPISecret,

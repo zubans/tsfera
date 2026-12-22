@@ -30,6 +30,7 @@ type Config struct {
 	MTSBaseURL             string
 	MTSAPIToken            string
 	DaDataAPIKey           string
+	OSRMBaseURL            string
 	DaDataBaseURL          string
 	CloudPaymentsPublicID  string
 	CloudPaymentsAPISecret string
@@ -979,6 +980,9 @@ func (s *Service) createApplication(ctx context.Context, auth *platform.AuthCont
 	} else {
 		in.NotesViewed = true
 	}
+	if err := s.applyEstimate(ctx, auth, &in, nil); err != nil {
+		return nil, err
+	}
 	if _, enabled := s.repo.(AppealRepository); enabled && !(in.IsDuty && in.ContractorID == 0 && in.AddressID == 0 && intakeID == 0) {
 		if (in.NewAppeal == nil) == (in.AppealID == nil) {
 			return nil, platform.NewValidation("Выберите одно обращение или создайте новое", nil)
@@ -1135,6 +1139,10 @@ func (s *Service) UpdateApplication(ctx context.Context, auth *platform.AuthCont
 	if err := s.validateApplicationSlot(ctx, &in, &id); err != nil {
 		return nil, err
 	}
+	if err := s.applyEstimate(ctx, auth, &in, existing); err != nil {
+		return nil, err
+	}
+	existing.Estimate = in.Estimate
 	existing.ContractorID = in.ContractorID
 	existing.AddressID = in.AddressID
 	existing.EngineerID = in.EngineerID

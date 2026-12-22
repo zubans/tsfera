@@ -289,6 +289,7 @@ type DaDataAddressSuggestion struct {
 	Street            string `json:"street,omitempty"`
 	House             string `json:"house,omitempty"`
 	Flat              string `json:"flat,omitempty"`
+	GeoQuality        string `json:"qc_geo,omitempty"`
 	GeoLat            string `json:"geo_lat,omitempty"`
 	GeoLon            string `json:"geo_lon,omitempty"`
 }

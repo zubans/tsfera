@@ -147,3 +147,7 @@ test-migration: tools-image $(CACHE)/.dirs
 export MIGRATION_ALLOW_MISSING_FILES = $(ALLOW_MISSING_FILES)
 export MIGRATION_ALLOW_UNMAPPED_PERMISSIONS = $(ALLOW_UNMAPPED_PERMISSIONS)
 export MIGRATION_PERMISSION_MAP = $(PERMISSION_MAP)
+
+.PHONY: osrm-vladimir
+osrm-vladimir:
+	sh scripts/osrm-vladimir.sh
