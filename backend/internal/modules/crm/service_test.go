@@ -18,6 +18,8 @@ import (
 )
 
 type memRepo struct {
+	busy              map[int64]bool
+	rules             CallRules
 	mu                sync.Mutex
 	nextID            int64
 	subdivisions      map[int64]*Subdivision
@@ -623,9 +625,9 @@ func (m *memRepo) ListContractsNeedingQuarterlyTask(_ context.Context, now time.
 		}
 		vf := time.Date(c.ValidFrom.Year(), c.ValidFrom.Month(), c.ValidFrom.Day(), 0, 0, 0, 0, time.UTC)
 		vt := time.Date(c.ValidTo.Year(), c.ValidTo.Month(), c.ValidTo.Day(), 0, 0, 0, 0, time.UTC)
-		daysSince := int(today.Sub(vf).Hours() / 24)
-		daysLeft := int(vt.Sub(today).Hours() / 24)
-		if daysSince > 0 && daysSince%90 == 0 && daysLeft > 89 {
+		due := vf.AddDate(0, 3, 0)
+		if !due.After(today) && vt.After(today.AddDate(0, 0, 7)) {
+			c.callPeriod = &due
 			out = append(out, *c)
 		}
 	}
@@ -635,7 +637,7 @@ func (m *memRepo) ListContractsNeedingProlongationTask(_ context.Context, now ti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	limit := today.AddDate(0, 0, 21)
+	limit := today.AddDate(0, 0, 7)
 	var out []MaintenanceContract
 	for _, c := range m.contracts {
 		if c.Deleted || c.Status != StatusActive {
@@ -924,13 +926,14 @@ func (m *memRepo) CountUserActivePoolTasks(_ context.Context, userID int64, tran
 	}
 	return cnt, nil
 }
-func (m *memRepo) ListOverdueActiveTasks(_ context.Context, now time.Time) ([]Task, error) {
+func (m *memRepo) MarkOverdueActiveTasks(_ context.Context, now time.Time) ([]Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Task
 	for _, t := range m.tasks {
 		if !t.Deleted && (t.Status == TaskStatusNew || t.Status == TaskStatusInProgress) {
-			if !t.PlanDatetimeTo.Add(-time.Duration(t.DecisionTimeSec) * time.Second).After(now) {
+			if !t.IsUrgent && !t.PlanDatetimeTo.Add(-time.Duration(t.DecisionTimeSec)*time.Second).After(now) {
+				t.IsUrgent = true
 				out = append(out, *t)
 			}
 		}
@@ -1433,18 +1436,18 @@ func TestQuarterlyAndProlongationTaskGeneration(t *testing.T) {
 	svc := NewService(repo, nil, nil, nil, Config{Clock: func() time.Time { return now }}, nil)
 	ctx := context.Background()
 
-	// Договор 1: ровно 90 дней с valid_from, осталось > 89 дней -> должен породить quarterly_call.
+	// Договор 1: прошло три месяца с valid_from -> должен породить quarterly_call.
 	_ = repo.CreateContract(ctx, &MaintenanceContract{
 		ContractorID: 1, AddressID: 1, Number: "D-90",
-		ValidFrom: now.AddDate(0, 0, -90),
+		ValidFrom: now.AddDate(0, -3, 0),
 		ValidTo:   now.AddDate(0, 0, 275),
 		Status:    StatusActive,
 	})
-	// Договор 2: истекает через 10 дней -> должен породить prolongation.
+	// Договор 2: истекает через 7 дней -> должен породить prolongation.
 	_ = repo.CreateContract(ctx, &MaintenanceContract{
 		ContractorID: 2, AddressID: 2, Number: "D-PROLONG",
-		ValidFrom: now.AddDate(-1, 0, 10),
-		ValidTo:   now.AddDate(0, 0, 10),
+		ValidFrom: now.AddDate(-1, 0, 7),
+		ValidTo:   now.AddDate(0, 0, 7),
 		Status:    StatusActive,
 	})
 
@@ -2045,4 +2048,20 @@ func TestLegacyMobileRoutesAndCleanupOldNotifications(t *testing.T) {
 	if recDenied.Code != http.StatusForbidden {
 		t.Fatalf("eng77 expected 403 on contractor card outside ±3d, got %d", recDenied.Code)
 	}
+}
+
+func (m *memRepo) CallRules(context.Context) (CallRules, error)          { return m.rules, nil }
+func (m *memRepo) SaveCallRules(_ context.Context, v CallRules) error    { m.rules = v; return nil }
+func (m *memRepo) CancelObsoleteCalls(context.Context) error             { return nil }
+func (m *memRepo) BusyCallUsers(context.Context) (map[int64]bool, error) { return m.busy, nil }
+func (m *memRepo) ClaimPoolTask(_ context.Context, id, uid int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.tasks[id]
+	if t == nil || t.AssignedUserID != nil || t.Deleted || t.Status == TaskStatusCancelled {
+		return false, nil
+	}
+	t.AssignedUserID = &uid
+	t.Status = TaskStatusInProgress
+	return true, nil
 }

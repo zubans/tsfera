@@ -845,21 +845,14 @@ const selectContractSQL = `
 	SELECT mc.id, mc.contractor_id, c.name, mc.address_id, ca.address,
 	       mc.application_id, mc.category, mc.number, mc.price, mc.signed_at, mc.valid_from, mc.valid_to,
 	       mc.status, mc.equipments, mc.note, mc.created_by, mc.deleted,
-	       EXISTS (
-	           SELECT 1 FROM crm_maintenance_contracts newer
-	           WHERE newer.deleted = FALSE AND newer.contractor_id = mc.contractor_id
-	             AND newer.address_id = mc.address_id AND newer.valid_from > mc.valid_from
-	       ) AS has_newer_contract,
-	       (mc.status = 1 AND mc.valid_to <= (CURRENT_DATE + INTERVAL '21 days')::date AND NOT EXISTS (
-	           SELECT 1 FROM crm_maintenance_contracts newer
-	           WHERE newer.deleted = FALSE AND newer.contractor_id = mc.contractor_id
-	             AND newer.address_id = mc.address_id AND newer.valid_from > mc.valid_from
-	       )) AS needs_prolongation,
-	       mc.created_at, mc.updated_at
+	       ` + hasRenewalSQL + ` AS has_newer_contract,
+           ` + renewalSQL + ` AS needs_prolongation,
+           c.subdivision_id, crm_call_period(mc.valid_from,today,rules.period_months),
+           mc.created_at, mc.updated_at
 	FROM crm_maintenance_contracts mc
 	JOIN crm_contractors c ON c.id = mc.contractor_id
 	JOIN crm_contractor_addresses ca ON ca.id = mc.address_id
-`
+` + clockSQL
 
 func scanContract(row pgx.Row) (*MaintenanceContract, error) {
 	var c MaintenanceContract
@@ -868,7 +861,7 @@ func scanContract(row pgx.Row) (*MaintenanceContract, error) {
 		&c.ID, &c.ContractorID, &c.ContractorName, &c.AddressID, &c.AddressText,
 		&c.ApplicationID, &c.Category, &c.Number, &c.Price, &c.SignedAt, &c.ValidFrom, &c.ValidTo,
 		&c.Status, &eqRaw, &c.Note, &c.CreatedBy, &c.Deleted,
-		&c.HasNewerContract, &c.NeedsProlongation,
+		&c.HasNewerContract, &c.NeedsProlongation, &c.callSubdivision, &c.callPeriod,
 		&c.CreatedAt, &c.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -918,11 +911,7 @@ func (r *PgRepository) ListContracts(ctx context.Context, f ContractFilter) ([]M
 		idx++
 	}
 	if f.OnlyNeedingProlongation {
-		where = append(where, `mc.status = 1 AND mc.valid_to <= (CURRENT_DATE + INTERVAL '21 days')::date AND NOT EXISTS (
-			SELECT 1 FROM crm_maintenance_contracts newer
-			WHERE newer.deleted = FALSE AND newer.contractor_id = mc.contractor_id
-			  AND newer.address_id = mc.address_id AND newer.valid_from > mc.valid_from
-		)`)
+		where = append(where, renewalSQL)
 	}
 	args = append(args, limit, offset)
 	// Аномально далёкие даты окончания (опечатки года вроде 3024/4203) уводим в конец списка.
@@ -981,53 +970,26 @@ func (r *PgRepository) SoftDeleteContract(ctx context.Context, id int64) error {
 }
 
 func (r *PgRepository) ListContractsNeedingQuarterlyTask(ctx context.Context, now time.Time) ([]MaintenanceContract, error) {
-	today := now.UTC().Format("2006-01-02")
-	rows, err := r.db.Query(ctx, selectContractSQL+`
-		WHERE mc.deleted = FALSE AND mc.status = 1
-		  AND ($1::date - mc.valid_from) > 0
-		  AND (($1::date - mc.valid_from) % 90) = 0
-		  AND (mc.valid_to - $1::date) > 89
-		  AND NOT EXISTS (
-			  SELECT 1 FROM crm_tasks t
-			  WHERE t.contract_id = mc.id AND t.task_type = 'quarterly_call' AND t.deleted = FALSE
-			    AND t.created_at::date = $1::date
-		  )
-	`, today)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []MaintenanceContract
-	for rows.Next() {
-		c, err := scanContract(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *c)
-	}
-	return out, rows.Err()
+	return r.contractCalls(ctx, now, `rules.quarterly_enabled AND `+currentContractSQL+`
+ AND (NOT rules.renewal_enabled OR mc.valid_to>today+rules.lead_days)
+ AND crm_call_period(mc.valid_from,today,rules.period_months) IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM crm_tasks retry WHERE retry.contract_id=mc.id
+ AND retry.task_type='no_answer' AND retry.status IN (1,2) AND NOT retry.deleted)
+ AND NOT EXISTS (SELECT 1 FROM crm_tasks t WHERE t.contract_id=mc.id AND NOT t.deleted
+ AND t.task_type='quarterly_call' AND (t.status IN (1,2) OR
+ COALESCE(t.auto_period,(t.created_at AT TIME ZONE 'Europe/Moscow')::date)>=crm_call_period(mc.valid_from,today,rules.period_months)))`)
 }
 
 func (r *PgRepository) ListContractsNeedingProlongationTask(ctx context.Context, now time.Time) ([]MaintenanceContract, error) {
-	today := now.UTC().Format("2006-01-02")
-	limitDate := now.UTC().AddDate(0, 0, 21).Format("2006-01-02")
-	cutoff := now.UTC().AddDate(0, 0, -30)
-	rows, err := r.db.Query(ctx, selectContractSQL+`
-		WHERE mc.deleted = FALSE AND mc.status = 1
-		  AND mc.valid_to BETWEEN $1::date AND $2::date
-		  AND NOT EXISTS (
-			  SELECT 1 FROM crm_maintenance_contracts newer
-			  WHERE newer.address_id = mc.address_id AND newer.deleted = FALSE AND newer.valid_from > mc.valid_from
-		  )
-		  AND NOT EXISTS (
-			  SELECT 1 FROM crm_applications a
-			  WHERE a.address_id = mc.address_id AND a.deleted = FALSE AND a.plan_datetime_from > mc.valid_to::timestamptz
-		  )
-		  AND NOT EXISTS (
-			  SELECT 1 FROM crm_tasks t
-			  WHERE t.contract_id = mc.id AND t.task_type = 'prolongation' AND t.deleted = FALSE AND t.created_at >= $3
-		  )
-	`, today, limitDate, cutoff)
+	return r.contractCalls(ctx, now, `rules.renewal_enabled AND `+renewalSQL+`
+ AND NOT EXISTS (SELECT 1 FROM crm_tasks t WHERE t.contract_id=mc.id AND NOT t.deleted
+ AND t.task_type='prolongation' AND ((t.auto_period=mc.valid_to AND NOT t.auto_cancelled) OR
+ (t.auto_period IS NULL AND (t.status IN (1,2) OR t.created_at>=clock_at-interval '30 days'))))`)
+}
+
+func (r *PgRepository) contractCalls(ctx context.Context, now time.Time, condition string) ([]MaintenanceContract, error) {
+	query := strings.ReplaceAll(selectContractSQL, "now()", "$1::timestamptz")
+	rows, err := r.db.Query(ctx, query+" WHERE "+condition, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1612,14 +1574,16 @@ func scanTask(row pgx.Row) (*Task, error) {
 	return &t, nil
 }
 
-const selectTaskSQL = `
+const taskColumnsSQL = `
 	SELECT t.id, t.contractor_id, c.name, t.address_id, ca.address,
 	       t.application_id, t.contract_id, t.prev_task_id, t.task_type, t.task_result, t.title, t.description,
 	       t.status, t.priority, t.assigned_user_id, t.subdivision_id,
 	       t.plan_datetime_to, t.execution_datetime, t.decision_time_sec, t.is_urgent, t.note,
 	       t.created_by, t.deleted, t.created_at, t.updated_at
-	FROM crm_tasks t
-	LEFT JOIN crm_contractors c ON c.id = t.contractor_id
+	`
+const selectTaskSQL = taskColumnsSQL + ` FROM crm_tasks t` + taskJoinsSQL
+const taskJoinsSQL = `
+ LEFT JOIN crm_contractors c ON c.id = t.contractor_id
 	LEFT JOIN crm_contractor_addresses ca ON ca.id = t.address_id
 `
 
@@ -1686,17 +1650,22 @@ func (r *PgRepository) GetTask(ctx context.Context, id int64) (*Task, error) {
 }
 
 func (r *PgRepository) CreateTask(ctx context.Context, task *Task) error {
-	return r.db.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		INSERT INTO crm_tasks (
 			contractor_id, address_id, application_id, contract_id, prev_task_id, task_type, task_result, title, description,
 			status, priority, assigned_user_id, subdivision_id, plan_datetime_to, execution_datetime, decision_time_sec,
-			is_urgent, note, created_by
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+			is_urgent, note, created_by, auto_period
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+        ON CONFLICT (contract_id,task_type,auto_period) WHERE auto_period IS NOT NULL AND NOT deleted AND NOT auto_cancelled DO NOTHING
 		RETURNING id, created_at, updated_at
 	`, task.ContractorID, task.AddressID, task.ApplicationID, task.ContractID, task.PrevTaskID, task.TaskType, task.TaskResult, task.Title, task.Description,
 		task.Status, task.Priority, task.AssignedUserID, task.SubdivisionID, task.PlanDatetimeTo, task.ExecutionDatetime, task.DecisionTimeSec,
-		task.IsUrgent, task.Note, task.CreatedBy,
+		task.IsUrgent, task.Note, task.CreatedBy, task.autoPeriod,
 	).Scan(&task.ID, &task.CreatedAt, &task.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) && task.autoPeriod != nil {
+		return nil
+	}
+	return err
 }
 
 func (r *PgRepository) UpdateTask(ctx context.Context, task *Task) error {
@@ -1705,8 +1674,8 @@ func (r *PgRepository) UpdateTask(ctx context.Context, task *Task) error {
 		SET contractor_id=$2, address_id=$3, application_id=$4, contract_id=$5, prev_task_id=$6, task_type=$7, task_result=$8, title=$9,
 		    description=$10, status=$11, priority=$12, assigned_user_id=$13, subdivision_id=$14,
 		    plan_datetime_to=$15, execution_datetime=$16, decision_time_sec=$17, is_urgent=$18, note=$19, updated_at=now()
-		WHERE id = $1 AND deleted = FALSE
-	`, "Задача не найдена", task.ID, task.ContractorID, task.AddressID, task.ApplicationID, task.ContractID, task.PrevTaskID,
+		WHERE id = $1 AND deleted = FALSE AND NOT auto_cancelled
+	`, "Задача не найдена или уже отменена автоматически", task.ID, task.ContractorID, task.AddressID, task.ApplicationID, task.ContractID, task.PrevTaskID,
 		task.TaskType, task.TaskResult, task.Title, task.Description, task.Status, task.Priority, task.AssignedUserID, task.SubdivisionID,
 		task.PlanDatetimeTo, task.ExecutionDatetime, task.DecisionTimeSec, task.IsUrgent, task.Note)
 }
@@ -1750,12 +1719,14 @@ func (r *PgRepository) CountUserActivePoolTasks(ctx context.Context, userID int6
 	return cnt, err
 }
 
-func (r *PgRepository) ListOverdueActiveTasks(ctx context.Context, now time.Time) ([]Task, error) {
-	rows, err := r.db.Query(ctx, selectTaskSQL+`
-		WHERE t.deleted = FALSE AND t.status IN (1, 2)
-		  AND (t.plan_datetime_to - make_interval(secs => t.decision_time_sec)) <= $1
-		ORDER BY t.plan_datetime_to ASC
-	`, now)
+func (r *PgRepository) MarkOverdueActiveTasks(ctx context.Context, now time.Time) ([]Task, error) {
+	// Обновляем только флаг, чтобы не перезаписать параллельное назначение или отмену.
+	rows, err := r.db.Query(ctx, `WITH marked AS (
+ UPDATE crm_tasks SET is_urgent=TRUE, updated_at=now()
+ WHERE NOT deleted AND NOT is_urgent AND status IN (1,2)
+ AND plan_datetime_to - make_interval(secs => decision_time_sec) <= $1
+ RETURNING *
+ ) `+taskColumnsSQL+` FROM marked t `+taskJoinsSQL, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1824,7 +1795,6 @@ func (r *PgRepository) ListQueueUsers(ctx context.Context) ([]QueueUser, error) 
 	rows, err := r.db.Query(ctx, `
 		SELECT user_id, position, last_assigned_at, active
 		FROM crm_queue_users
-		WHERE active = TRUE
 		ORDER BY COALESCE(last_assigned_at, '1970-01-01'::timestamptz) ASC, position ASC, user_id ASC
 	`)
 	if err != nil {

@@ -112,6 +112,11 @@ type AnalyticFilter struct {
 }
 
 type Repository interface {
+	CallRules(context.Context) (CallRules, error)
+	SaveCallRules(context.Context, CallRules) error
+	CancelObsoleteCalls(context.Context) error
+	ClaimPoolTask(context.Context, int64, int64) (bool, error)
+	BusyCallUsers(context.Context) (map[int64]bool, error)
 	AssignmentRepository
 
 	// Subdivisions & SIP
@@ -192,7 +197,7 @@ type Repository interface {
 	SoftDeleteTask(ctx context.Context, id int64) error
 	ListUnassignedActiveTasks(ctx context.Context, limit int) ([]Task, error)
 	CountUserActivePoolTasks(ctx context.Context, userID int64, transferred bool) (int, error)
-	ListOverdueActiveTasks(ctx context.Context, now time.Time) ([]Task, error)
+	MarkOverdueActiveTasks(ctx context.Context, now time.Time) ([]Task, error)
 	ListTaskPoolSettings(ctx context.Context) ([]TaskPoolSetting, error)
 	SaveTaskPoolSetting(ctx context.Context, s *TaskPoolSetting) error
 	ListQueueUsers(ctx context.Context) ([]QueueUser, error)

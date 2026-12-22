@@ -327,6 +327,8 @@ type ContractEquipment struct {
 }
 
 type MaintenanceContract struct {
+	callPeriod        *time.Time
+	callSubdivision   *int64
 	ID                int64               `json:"id"`
 	ContractorID      int64               `json:"contractor_id"`
 	ContractorName    string              `json:"contractor_name,omitempty"`
@@ -492,6 +494,7 @@ type Certificate struct {
 }
 
 type Task struct {
+	autoPeriod        *time.Time
 	MissingDeadline   bool       `json:"missing_deadline"`
 	ID                int64      `json:"id"`
 	ContractorID      *int64     `json:"contractor_id,omitempty"`

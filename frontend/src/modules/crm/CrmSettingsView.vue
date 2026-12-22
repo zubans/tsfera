@@ -409,6 +409,35 @@ async function saveSipAccount() {
   }
 }
 
+interface CallRules {
+  quarterly_enabled: boolean
+  period_months: number
+  renewal_enabled: boolean
+  lead_days: number
+  visit_days: number
+  skip_busy: boolean
+  auto_cancel: boolean
+}
+const callRules = ref<CallRules | null>(null)
+const canEditCalls = computed(() => auth.hasPerm('crm.pool.manage') || auth.hasPerm('crm.pool.update'))
+const savingCalls = ref(false)
+async function syncCallRules(save = false) {
+  if (!canEditCalls.value && !auth.hasPerm('crm.pool.view')) return
+  savingCalls.value = true
+  try {
+    callRules.value = await requestJSON<CallRules>('/api/v1/crm/pool-settings/calls',
+      save ? { method: 'POST', body: JSON.stringify(callRules.value) } : {})
+    if (save) {
+      errorMsg.value = ''
+      okMsg.value = 'Настройки обзвона сохранены'
+    }
+  } catch (err) {
+    errorMsg.value = err instanceof ApiError ? err.message : 'Ошибка настроек обзвона'
+  } finally {
+    savingCalls.value = false
+  }
+}
+
 async function loadPool() {
   loadingPool.value = true
   try {
@@ -620,7 +649,7 @@ onMounted(async () => {
   ])
   if (wRes.status === 'fulfilled' && Array.isArray(wRes.value)) workers.value = wRes.value
   if (eRes.status === 'fulfilled' && eRes.value) enums.value = eRes.value
-  await Promise.all([loadRefs(), loadSubdivisions(), loadSip(), loadPool()])
+  await Promise.all([loadRefs(), loadSubdivisions(), loadSip(), loadPool(), syncCallRules()])
 })
 </script>
 
@@ -807,6 +836,28 @@ onMounted(async () => {
       </NTabPane>
 
       <NTabPane name="pool" :tab="`Пул задач (${poolSettings.length})`">
+        <NCard v-if="callRules" title="Обзвон по договорам" size="small" style="margin-bottom: 16px">
+          <NSpace vertical :size="14">
+            <NSpace align="center">
+              <NCheckbox v-model:checked="callRules.quarterly_enabled" :disabled="!canEditCalls">Контрольный звонок</NCheckbox>
+              <label>Интервал, мес.
+                <NInputNumber v-model:value="callRules.period_months" :min="1" :max="12" :precision="0" :disabled="!canEditCalls || !callRules.quarterly_enabled" />
+              </label>
+            </NSpace>
+            <NSpace align="center">
+              <NCheckbox v-model:checked="callRules.renewal_enabled" :disabled="!canEditCalls">Продление договора</NCheckbox>
+              <label>Дней до окончания
+                <NInputNumber v-model:value="callRules.lead_days" :min="1" :max="90" :precision="0" :disabled="!canEditCalls || !callRules.renewal_enabled" />
+              </label>
+              <label>Учитывать визиты на ближайшие дни
+                <NInputNumber v-model:value="callRules.visit_days" :min="1" :max="90" :precision="0" :disabled="!canEditCalls || !callRules.renewal_enabled" />
+              </label>
+            </NSpace>
+            <NCheckbox v-model:checked="callRules.skip_busy" :disabled="!canEditCalls">Пропускать диспетчеров, занятых звонком</NCheckbox>
+            <NCheckbox v-model:checked="callRules.auto_cancel" :disabled="!canEditCalls">Отменять неактуальные автоматические задачи</NCheckbox>
+            <NButton v-if="canEditCalls" size="small" type="primary" :loading="savingCalls" @click="syncCallRules(true)">Сохранить настройки обзвона</NButton>
+          </NSpace>
+        </NCard>
         <div class="section-bar">
           <span class="sub-counter">Правила автоматического распределения задач по диспетчерам и инженерам</span>
           <NSpace :size="8">

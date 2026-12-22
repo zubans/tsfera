@@ -259,7 +259,7 @@ func (s *Service) SaveTaskPoolSetting(ctx context.Context, auth *platform.AuthCo
 	return &in, nil
 }
 
-// CreateQuarterlyCallTasks создаёт задачи квартального обзвона по активным договорам ТО (каждые 90 дней при остатке > 89 дней).
+// CreateQuarterlyCallTasks создаёт задачи квартального обзвона по активным договорам ТО по календарным периодам.
 func (s *Service) CreateQuarterlyCallTasks(ctx context.Context) (int, error) {
 	now := s.now()
 	contracts, err := s.repo.ListContractsNeedingQuarterlyTask(ctx, now)
@@ -276,21 +276,26 @@ func (s *Service) CreateQuarterlyCallTasks(ctx context.Context) (int, error) {
 			AddressID:       &aid,
 			ContractID:      &ctid,
 			TaskType:        TaskTypeQuarterlyCall,
-			Title:           fmt.Sprintf("Ежеквартальный обзвон по договору №%s", c.Number),
-			Description:     fmt.Sprintf("Контрагент: %s | Адрес: %s", c.ContractorName, c.AddressText),
+			autoPeriod:      c.callPeriod,
+			SubdivisionID:   c.callSubdivision,
+			Title:           fmt.Sprintf("Контрольный обзвон по договору №%s", c.Number),
+			Description:     fmt.Sprintf("Уточнить, как работает оборудование и есть ли проблемы. Контрагент: %s | Адрес: %s", c.ContractorName, c.AddressText),
 			Status:          TaskStatusNew,
 			Priority:        20,
 			PlanDatetimeTo:  now.Add(24 * time.Hour),
 			DecisionTimeSec: 3600,
 		}
-		if err := s.repo.CreateTask(ctx, task); err == nil {
+		if err := s.repo.CreateTask(ctx, task); err != nil {
+			return created, fmt.Errorf("создание задачи по договору %d: %w", c.ID, err)
+		}
+		if task.ID != 0 {
 			created++
 		}
 	}
 	return created, nil
 }
 
-// CreateProlongationTasks создаёт задачи пролонгации за <= 21 день до окончания договора при отсутствии нового договора или заявки.
+// CreateProlongationTasks создаёт задачи пролонгации в заданном окне до окончания договора при отсутствии нового договора или заявки.
 func (s *Service) CreateProlongationTasks(ctx context.Context) (int, error) {
 	now := s.now()
 	contracts, err := s.repo.ListContractsNeedingProlongationTask(ctx, now)
@@ -307,14 +312,19 @@ func (s *Service) CreateProlongationTasks(ctx context.Context) (int, error) {
 			AddressID:       &aid,
 			ContractID:      &ctid,
 			TaskType:        TaskTypeProlongation,
+			autoPeriod:      &c.ValidTo,
+			SubdivisionID:   c.callSubdivision,
 			Title:           fmt.Sprintf("Пролонгация договора ТО №%s (до %s)", c.Number, c.ValidTo.Format("02.01.2006")),
-			Description:     fmt.Sprintf("Контрагент: %s | Адрес: %s", c.ContractorName, c.AddressText),
+			Description:     fmt.Sprintf("Предложить продление договора ТО. Контрагент: %s | Адрес: %s", c.ContractorName, c.AddressText),
 			Status:          TaskStatusNew,
 			Priority:        30,
 			PlanDatetimeTo:  now.Add(48 * time.Hour),
 			DecisionTimeSec: 7200,
 		}
-		if err := s.repo.CreateTask(ctx, task); err == nil {
+		if err := s.repo.CreateTask(ctx, task); err != nil {
+			return created, fmt.Errorf("создание задачи по договору %d: %w", c.ID, err)
+		}
+		if task.ID != 0 {
 			created++
 		}
 	}
@@ -325,6 +335,9 @@ func (s *Service) CreateProlongationTasks(ctx context.Context) (int, error) {
 func (s *Service) DistributeTaskPool(ctx context.Context) (int, error) {
 	now := s.now()
 	localNow := now.In(s.moscowLoc())
+	if err := s.repo.CancelObsoleteCalls(ctx); err != nil {
+		return 0, err
+	}
 	settings, err := s.repo.ListTaskPoolSettings(ctx)
 	if err != nil {
 		return 0, err
@@ -349,6 +362,17 @@ func (s *Service) DistributeTaskPool(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	rules, err := s.repo.CallRules(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var busy map[int64]bool
+	if rules.SkipBusy {
+		busy, err = s.repo.BusyCallUsers(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
 	assignedCount := 0
 	for i := range tasks {
 		task := &tasks[i]
@@ -356,16 +380,22 @@ func (s *Service) DistributeTaskPool(ctx context.Context) (int, error) {
 		if setting == nil {
 			continue
 		}
-		uid := s.pickNextPoolUser(ctx, candidates, setting, task)
+		uid := s.pickNextPoolUser(ctx, candidates, setting, task, busy)
 		if uid == 0 {
 			continue
 		}
 		task.AssignedUserID = &uid
 		task.Status = TaskStatusInProgress
-		if err := s.repo.UpdateTask(ctx, task); err != nil {
+		claimed, err := s.repo.ClaimPoolTask(ctx, task.ID, uid)
+		if err != nil {
+			return assignedCount, err
+		}
+		if !claimed {
 			continue
 		}
-		_ = s.repo.TouchQueueUser(ctx, uid, now)
+		if err := s.repo.TouchQueueUser(ctx, uid, s.now()); err != nil {
+			s.logger.Error("Не удалось обновить очередь задач", "user_id", uid, "error", err)
+		}
 		moveUserToBack(&candidates, uid)
 		s.notifyTaskAssigned(ctx, task)
 		assignedCount++
@@ -376,19 +406,12 @@ func (s *Service) DistributeTaskPool(ctx context.Context) (int, error) {
 // CheckOverdueTasks помечает задачи, у которых наступило окно SLA (plan_datetime_to - decision_time), срочными и уведомляет сотрудников.
 func (s *Service) CheckOverdueTasks(ctx context.Context) (int, error) {
 	now := s.now()
-	tasks, err := s.repo.ListOverdueActiveTasks(ctx, now)
+	tasks, err := s.repo.MarkOverdueActiveTasks(ctx, now)
 	if err != nil {
 		return 0, err
 	}
-	updated := 0
 	for i := range tasks {
 		t := &tasks[i]
-		if !t.IsUrgent {
-			t.IsUrgent = true
-			if err := s.repo.UpdateTask(ctx, t); err == nil {
-				updated++
-			}
-		}
 		if t.AssignedUserID != nil && s.hub != nil {
 			s.hub.BroadcastToUsers([]int64{*t.AssignedUserID}, WSEvent{
 				Type:    "task:urgent",
@@ -396,7 +419,7 @@ func (s *Service) CheckOverdueTasks(ctx context.Context) (int, error) {
 			})
 		}
 	}
-	return updated, nil
+	return len(tasks), nil
 }
 
 func (s *Service) loadPoolCandidates(ctx context.Context) ([]UserBrief, error) {
@@ -404,22 +427,34 @@ func (s *Service) loadPoolCandidates(ctx context.Context) ([]UserBrief, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(queue) > 0 && s.users != nil {
-		out := make([]UserBrief, 0, len(queue))
-		for _, q := range queue {
-			u, err := s.users.GetUserBrief(ctx, q.UserID)
-			if err == nil && u != nil && u.Active {
-				out = append(out, *u)
-			}
-		}
-		if len(out) > 0 {
-			return out, nil
-		}
-	}
 	if s.users == nil {
 		return nil, nil
 	}
-	return s.users.ListActiveWorkers(ctx, false, false, nil)
+	workers, err := s.users.ListActiveWorkers(ctx, false, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Очередь хранит историю выдачи. Сотрудники без назначений идут первыми.
+	byID := make(map[int64]UserBrief, len(workers))
+	for _, u := range workers {
+		if u.Active {
+			byID[u.ID] = u
+		}
+	}
+	queued := make([]UserBrief, 0, len(queue))
+	for _, q := range queue {
+		if u, ok := byID[q.UserID]; ok && q.Active {
+			queued = append(queued, u)
+		}
+		delete(byID, q.UserID)
+	}
+	out := make([]UserBrief, 0, len(workers))
+	for _, u := range workers {
+		if _, ok := byID[u.ID]; ok {
+			out = append(out, u)
+		}
+	}
+	return append(out, queued...), nil
 }
 
 func matchPoolSetting(settings []TaskPoolSetting, tt TaskType) *TaskPoolSetting {
@@ -431,13 +466,19 @@ func matchPoolSetting(settings []TaskPoolSetting, tt TaskType) *TaskPoolSetting 
 	return nil
 }
 
-func (s *Service) pickNextPoolUser(ctx context.Context, candidates []UserBrief, st *TaskPoolSetting, task *Task) int64 {
+func (s *Service) pickNextPoolUser(ctx context.Context, candidates []UserBrief, st *TaskPoolSetting, task *Task, busy map[int64]bool) int64 {
 	for _, u := range candidates {
+		if !u.Active {
+			continue
+		}
+		if (task.TaskType == TaskTypeQuarterlyCall || task.TaskType == TaskTypeProlongation) && (!u.IsDispatcher || busy[u.ID]) {
+			continue
+		}
 		roleOK := (st.ForDispatcher && u.IsDispatcher) || (st.ForEngineer && u.IsEngineer) || (!st.ForDispatcher && !st.ForEngineer)
 		if !roleOK {
 			continue
 		}
-		if st.IsOnline && s.hub != nil && !s.hub.IsUserOnline(u.ID) {
+		if st.IsOnline && (s.hub == nil || !s.hub.IsUserOnline(u.ID)) {
 			continue
 		}
 		if st.WithSubdivision && task.SubdivisionID != nil {
@@ -447,13 +488,13 @@ func (s *Service) pickNextPoolUser(ctx context.Context, candidates []UserBrief, 
 		}
 		if st.TasksMaxCount > 0 {
 			activeCnt, err := s.repo.CountUserActivePoolTasks(ctx, u.ID, false)
-			if err == nil && activeCnt >= st.TasksMaxCount {
+			if err != nil || activeCnt >= st.TasksMaxCount {
 				continue
 			}
 		}
 		if st.TransferredTasksMaxCount > 0 {
 			trCnt, err := s.repo.CountUserActivePoolTasks(ctx, u.ID, true)
-			if err == nil && trCnt >= st.TransferredTasksMaxCount {
+			if err != nil || trCnt >= st.TransferredTasksMaxCount {
 				continue
 			}
 		}
