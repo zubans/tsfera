@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppealPicker from './AppealPicker.vue'
 import BusinessDataDetails from './BusinessDataDetails.vue'
 import { ref, computed, watch, onMounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -77,6 +78,7 @@ const activeTab = ref<'applications' | 'certificates' | 'analytics'>('applicatio
 const appOrderBy = ref<string>('')
 const applications = ref<Application[]>([])
 const certificates = ref<Certificate[]>([])
+const orphanActs = ref(false)
 const analytics = ref<Analytic[]>([])
 const analyticQuestions = ref<AnalyticQuestion[]>([])
 const banners = ref<{ before_create: Banner[]; after_create: Banner[] }>({
@@ -228,7 +230,7 @@ async function loadData() {
       analyticsRes
     ] = await Promise.allSettled([
       requestJSON<Application[]>(appUrl),
-      requestJSON<Certificate[]>('/api/v1/crm/certificates?limit=100'),
+      requestJSON<Certificate[]>('/api/v1/crm/certificates?limit=100&unlinked='+orphanActs.value),
       requestJSON<{ items: Contractor[] }>('/api/v1/crm/contractors?limit=100'),
       requestJSON<UserBrief[]>('/api/v1/crm/workers?engineer=true'),
       requestJSON<CRMEnums>('/api/v1/crm/enums'),
@@ -570,7 +572,33 @@ async function askAIAboutCert(cert: Certificate) {
   await router.push({ path: '/chat', query: { convId: String(conv.id) } })
 }
 
+const orphanApp = ref<Application|null>(null)
+const targetAppeal = ref<number|null>(null)
+const fixReason = ref('')
+async function assignHistorical() {
+  if(!orphanApp.value || !targetAppeal.value || !fixReason.value.trim()) return
+  try {
+    await requestJSON('/api/v1/crm/appeals/relink', {
+      method:'POST',
+      body:JSON.stringify({entity_type:'application',entity_id:orphanApp.value.id,from_appeal_id:0,to_appeal_id:targetAppeal.value,reason:fixReason.value})
+    })
+    orphanApp.value = null
+    await loadData()
+  } catch(e) { errorMsg.value=e instanceof Error?e.message:'Ошибка привязки' }
+}
+function appealButton(id?:number|null){
+ if(!id||!auth.hasPerm('crm.appeal.view'))return '—'
+ return h(NButton,{size:'tiny',onClick:async()=>{
+ try{
+ const app=await requestJSON<Application>('/api/v1/crm/applications/'+id)
+ if(app.appeal_id) await router.push({path:'/crm/appeals',query:{id:app.appeal_id}})
+ else if(auth.hasPerm('crm.appeal.relink')){targetAppeal.value=null;fixReason.value='';orphanApp.value=app}
+ else errorMsg.value='Заявка пока не связана с обращением'
+ }catch{errorMsg.value='Заявка недоступна'}
+ }},()=> 'Обращение')
+}
 const appColumns: DataTableColumns<Application> = [
+ {title:'Обращение',key:'appeal',render:r=>appealButton(r.id)},
   { title: 'Комментарий', key: 'comment_action', render: (r) => auth.hasPerm('crm.application.update_comment') ? h(NButton, { size: 'tiny', onClick: () => { commentApp.value = r; commentText.value = r.comment; commentOpen.value = true } }, { default: () => 'Изменить комментарий' }) : r.comment },
   { title: 'Номер', key: 'number', render: (r) => r.number ?? r.id },
   { title: 'Связи и данные', key: 'details', render: (r) => h(NButton, { size: 'tiny', onClick: () => showImportedDetails(r) }, { default: () => r.incomplete ? 'Неполная запись' : 'Подробнее' }) },
@@ -655,6 +683,7 @@ const appColumns: DataTableColumns<Application> = [
 ]
 
 const certColumns: DataTableColumns<Certificate> = [
+ {title:'Обращение',key:'appeal',render:r=>appealButton(r.application_id)},
   { title: 'Номер', key: 'number', render: (r) => r.number ?? r.id },
   { title: 'Связи и данные', key: 'details', render: (r) => h(NButton, { size: 'tiny', onClick: () => showImportedDetails(r) }, { default: () => 'Подробнее' }) },
   { title: 'ID', key: 'id', width: 65 },
@@ -770,6 +799,10 @@ watch(
 )
 
 onMounted(async () => {
+ if(route.query.documentId)try{
+ const kind=route.query.tab==='certificates'?'certificates':'applications'
+ showImportedDetails(await requestJSON<Application|Certificate>('/api/v1/crm/'+kind+'/'+Number(route.query.documentId)))
+ }catch{errorMsg.value='Документ недоступен'}
   const qTab = String(route.query.tab || '')
   if (qTab === 'certificates' || qTab === 'analytics' || qTab === 'applications') {
     activeTab.value = qTab
@@ -845,6 +878,7 @@ onMounted(async () => {
       <NTabPane name="certificates" tab="Акты выполненных работ">
         <NSpace justify="space-between" style="margin-bottom: 12px">
           <NSpace>
+            <NCheckbox v-if="auth.hasPerm('crm.appeal.relink')" v-model:checked="orphanActs" @update:checked="()=>loadData()">На разбор без заявки</NCheckbox>
             <NButton v-if="auth.hasPerm('crm.certificate.export')"
               secondary
               @click="
@@ -898,6 +932,15 @@ onMounted(async () => {
       </NTabPane>
     </NTabs>
 
+    <NModal :show="!!orphanApp" preset="card" title="Привязать архивную заявку" style="width:min(520px,96vw)" @close="orphanApp=null">
+      <template v-if="orphanApp">
+        <p>Заявка №{{orphanApp.id}} · {{orphanApp.contractor_name}}</p>
+        <AppealPicker v-model="targetAppeal" :contractor="orphanApp.contractor_id"/>
+        <NInput v-model:value="fixReason" placeholder="Основание связи"/>
+        <NButton @click="orphanApp=null">Отмена</NButton>
+        <NButton :disabled="!targetAppeal||!fixReason.trim()" @click="assignHistorical">Подтвердить</NButton>
+      </template>
+    </NModal>
     <NModal v-model:show="commentOpen" preset="card" title="Комментарий заявки" style="width: 600px; max-width: 96vw">
       <NInput v-model:value="commentText" type="textarea" />
       <NButton type="primary" @click="saveOnlyComment">Сохранить комментарий</NButton>
@@ -911,6 +954,9 @@ onMounted(async () => {
       :title="editCertId ? `Акт ТО #${editCertId}` : 'Новый акт выполненных работ'"
       style="width: 820px; max-width: 96vw"
     >
+      <NFormItem v-if="editCertId && auth.hasPerm('crm.appeal.relink') && !certificates.find(c=>c.id===editCertId)?.application_id" label="Номер подтверждённой заявки">
+        <NInputNumber v-model:value="certForm.application_id" :min="1" :precision="0"/>
+      </NFormItem>
       <div v-if="!editCertId && banners.before_create.length > 0" style="margin-bottom: 12px">
         <NCard v-for="b in banners.before_create" :key="b.id" size="small" style="margin-bottom: 8px">
           <div class="banner-box">

@@ -951,6 +951,9 @@ func (s *Service) GetApplication(ctx context.Context, auth *platform.AuthContext
 }
 
 func (s *Service) CreateApplication(ctx context.Context, auth *platform.AuthContext, in Application) (*Application, error) {
+	return s.createApplication(ctx, auth, in, 0)
+}
+func (s *Service) createApplication(ctx context.Context, auth *platform.AuthContext, in Application, intakeID int64) (*Application, error) {
 	if err := s.validateApplicationSlot(ctx, &in, nil); err != nil {
 		return nil, err
 	}
@@ -976,7 +979,75 @@ func (s *Service) CreateApplication(ctx context.Context, auth *platform.AuthCont
 	} else {
 		in.NotesViewed = true
 	}
-	if err := s.repo.CreateApplication(ctx, &in); err != nil {
+	if _, enabled := s.repo.(AppealRepository); enabled && !(in.IsDuty && in.ContractorID == 0 && in.AddressID == 0 && intakeID == 0) {
+		if (in.NewAppeal == nil) == (in.AppealID == nil) {
+			return nil, platform.NewValidation("Выберите одно обращение или создайте новое", nil)
+		}
+		err := appealWrite(ctx, s, func(t *Service) error {
+			repo, err := t.appealRepo()
+			if err != nil {
+				return err
+			}
+			if in.NewAppeal != nil {
+				if err := requireCapability(auth, "crm.appeal.create"); err != nil {
+					return err
+				}
+				na := *in.NewAppeal
+				if in.ContractorID > 0 {
+					na.ContractorID = &in.ContractorID
+				}
+				if in.AddressID > 0 {
+					na.AddressID = &in.AddressID
+				}
+				na.SubdivisionID = in.SubdivisionID
+				ap, err := t.CreateAppeal(ctx, auth, na)
+				if err != nil {
+					return err
+				}
+				in.AppealID = &ap.ID
+			} else if err := requireCapability(auth, "crm.appeal.view"); err != nil {
+				return err
+			}
+			ap, err := accessibleAppeal(ctx, repo, auth, *in.AppealID)
+			if err != nil {
+				return err
+			}
+			if ap.Status == AppealStatusClosed {
+				return newAppealRuleError("Сначала переоткройте обращение")
+			}
+			if ap.ContractorID != nil && *ap.ContractorID != in.ContractorID {
+				return newAppealRuleError("Обращение другого клиента")
+			}
+			if ap.SubdivisionID != nil && in.SubdivisionID != nil && *ap.SubdivisionID != *in.SubdivisionID {
+				return newAppealRuleError("Подразделения не совпадают")
+			}
+			if ap.ContractorID == nil && in.ContractorID > 0 {
+				ap.ContractorID = &in.ContractorID
+				if ap.AddressID == nil && in.AddressID > 0 {
+					ap.AddressID = &in.AddressID
+				}
+				if err = repo.UpdateAppeal(ctx, ap, ap.Version); err != nil {
+					return err
+				}
+			}
+			if err = t.repo.CreateApplication(ctx, &in); err != nil {
+				return err
+			}
+			if intakeID != 0 {
+				r, ok := t.repo.(*PgRepository)
+				if !ok {
+					return platform.NewNotConfigured("Очередь заявок недоступна")
+				}
+				if err := platform.ExecExpectingOne(ctx, r.db, `UPDATE crm_application_intake SET application_id=$1 WHERE id=$2 AND application_id IS NULL`, "Запись уже обработана", in.ID, intakeID); err != nil {
+					return err
+				}
+			}
+			return t.recordAppealEvent(ctx, repo, auth, ap.ID, "application_linked", nil, map[string]any{"application_id": in.ID}, "", "")
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else if err := s.repo.CreateApplication(ctx, &in); err != nil {
 		return nil, err
 	}
 	s.logChange(ctx, auth, "application", in.ID, "create", in)
@@ -1306,8 +1377,24 @@ func moscowMidnight(t time.Time, loc *time.Location) time.Time {
 }
 
 func (s *Service) SaveCertificate(ctx context.Context, auth *platform.AuthContext, id int64, in Certificate) (*Certificate, error) {
+	cert, err := withAppealTx(ctx, s, func(t *Service) (*Certificate, error) { return t.saveCertificate(ctx, auth, id, in) })
+	if err == nil && cert != nil && cert.ApplicationID != nil {
+		s.broadcastCalendarUpdate(*cert.ApplicationID)
+	}
+	return cert, err
+}
+func (s *Service) saveCertificate(ctx context.Context, auth *platform.AuthContext, id int64, in Certificate) (*Certificate, error) {
 	if in.ContractorID <= 0 || in.AddressID <= 0 || in.EngineerID <= 0 {
 		return nil, platform.NewValidation("Укажите контрагента, адрес и инженера", nil)
+	}
+	if in.ApplicationID != nil {
+		app, err := s.GetApplication(ctx, auth, *in.ApplicationID)
+		if err != nil {
+			return nil, err
+		}
+		if app.ContractorID != in.ContractorID || app.AddressID != in.AddressID {
+			return nil, newAppealRuleError("Клиент и адрес акта должны совпадать с заявкой")
+		}
 	}
 	if in.TotalAmount < 0 || in.PaidAmount < 0 || in.CostOfParts < 0 {
 		return nil, platform.NewValidation("Суммы акта не могут быть отрицательными", nil)
@@ -1372,6 +1459,11 @@ func (s *Service) SaveCertificate(ctx context.Context, auth *platform.AuthContex
 		if existing == nil {
 			return nil, platform.NewNotFound("Акт выполненных работ не найден")
 		}
+		if existing.ApplicationID != nil && (in.ApplicationID == nil || *existing.ApplicationID != *in.ApplicationID) || existing.ApplicationID == nil && in.ApplicationID != nil {
+			if err := requireCapability(auth, "crm.appeal.relink"); err != nil {
+				return nil, err
+			}
+		}
 		if restrictedEngineer {
 			if existing.EngineerID != auth.UserID && !hasCertificateExecutor(existing.Executors, auth.UserID) && existing.CreatedBy != auth.UserID {
 				return nil, platform.NewForbidden("Нет прав на редактирование чужого акта")
@@ -1394,7 +1486,14 @@ func (s *Service) SaveCertificate(ctx context.Context, auth *platform.AuthContex
 
 	// Сохранение акта автоматически завершает связанную заявку и поднимает флаг непросмотренных замечаний.
 	if in.ApplicationID != nil && *in.ApplicationID > 0 {
-		if app, err := s.repo.GetApplication(ctx, *in.ApplicationID); err == nil && app != nil {
+		app, err := s.repo.GetApplication(ctx, *in.ApplicationID)
+		if err != nil {
+			return nil, err
+		}
+		if app == nil {
+			return nil, platform.NewNotFound("Заявка не найдена")
+		}
+		if in.Status == StatusProcessed {
 			app.IsComplete = true
 			app.Status = StatusProcessed
 			if strings.TrimSpace(in.SpecialNotes) != "" || strings.TrimSpace(in.OtherNote) != "" {
@@ -1403,8 +1502,9 @@ func (s *Service) SaveCertificate(ctx context.Context, auth *platform.AuthContex
 					app.SpecialNotes = in.SpecialNotes
 				}
 			}
-			_ = s.repo.UpdateApplication(ctx, app)
-			s.broadcastCalendarUpdate(app.ID)
+			if err := s.repo.UpdateApplication(ctx, app); err != nil {
+				return nil, err
+			}
 		}
 	}
 

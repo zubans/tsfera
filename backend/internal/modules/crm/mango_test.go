@@ -31,7 +31,7 @@ func TestMangoSignatureAndSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.ExternalCallID != "mango:test-leg" || a.Direction != "inbound" {
+	if a.ExternalCallID != "mango:entry:group" || a.Direction != "inbound" {
 		t.Fatal("wrong event mapping")
 	}
 	if _, err = svc.HandleMangoWebhook(ctx, "call", event(2, "Connected")); err != nil {
@@ -184,5 +184,30 @@ func TestMangoCallbackContractAndService(t *testing.T) {
 	}
 	if _, err := svc.InitiateCallback(context.Background(), &platform.AuthContext{UserID: 999}, "+79207050707"); err == nil {
 		t.Fatal("expected error for user without sip account")
+	}
+}
+
+func TestMangoLegSequenceAndReplay(t *testing.T) {
+	repo := newMemRepo()
+	svc := NewService(repo, nil, nil, nil, Config{TelephonyProvider: "mango", MangoAPIKey: "key", MangoAPISecret: "secret"}, nil)
+	send := func(leg string, seq int, state string) *CallRecord {
+		data := fmt.Sprintf(`{"call_id":"%s","entry_id":"one","seq":%d,"timestamp":1700000000,"call_state":"%s","from":{"number":"79990000001"},"to":{"number":"101","extension":"101"}}`, leg, seq, state)
+		rec, err := svc.HandleMangoWebhook(context.Background(), "call", mangoForm(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	a := send("a", 8, "Appeared")
+	send("b", 1, "Connected")
+	b := send("a", 9, "Disconnected")
+	key, err := mangoLegID(b)
+	if err != nil || key != "b" || b.ID != a.ID || b.EndedAt != nil || b.AnswerTime == nil {
+		t.Fatalf("active leg=%s record=%+v", key, b)
+	}
+	send("b", 2, "Disconnected")
+	dup := send("a", 8, "Appeared")
+	if dup.EndedAt == nil || dup.Status == "missed" || len(repo.calls) != 1 {
+		t.Fatal("replayed leg corrupted completed call")
 	}
 }

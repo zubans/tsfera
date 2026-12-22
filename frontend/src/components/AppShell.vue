@@ -314,6 +314,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 const menuOptions = computed<MenuOption[]>(() => {
   const opts: MenuOption[] = []
+  if (auth.hasPerm('crm.appeal.view')) {
+    opts.push({ label: 'Обращения', key: '/crm/appeals' })
+  }
   if (auth.hasPerm('crm.application.view')) {
     opts.push({ label: 'Календарь заявок', key: '/crm/calendar' })
     opts.push({ label: 'Заявки и Акты ТО', key: '/crm/applications' })

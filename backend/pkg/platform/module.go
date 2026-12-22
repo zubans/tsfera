@@ -78,7 +78,7 @@ func (a *AuthContext) HasPermission(perm string) bool {
 
 func isWritePermission(perm string) bool {
 	return len(perm) > 6 && (slices.Contains([]string{
-		".create", ".update", ".rating", ".update_comment", ".update_executor", ".change_password", ".delete", ".write", ".close", ".execute", ".manage", ".admin", ".run", ".comment", ".share",
+		".create", ".update", ".rating", ".update_comment", ".update_executor", ".change_password", ".delete", ".write", ".close", ".reopen", ".relink", ".execute", ".manage", ".admin", ".run", ".comment", ".share",
 	}, perm[max(0, lastDotIndex(perm)):]))
 }
 

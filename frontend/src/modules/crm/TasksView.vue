@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppealLink from "./AppealLink.vue"
 import { ref, computed, onMounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -418,6 +419,7 @@ const columns = computed<DataTableColumns<CRMTask>>(() => [
 ])
 
 onMounted(async () => {
+  if(route.query.taskId)try{openTaskModal(await requestJSON<CRMTask>('/api/v1/crm/tasks/'+Number(route.query.taskId)))}catch{errorMsg.value='Задача недоступна'}
   if (route.query.urgent === '1' || route.query.urgent === 'true') {
     onlyUrgent.value = true
   }
@@ -542,6 +544,7 @@ onMounted(async () => {
       style="width: 580px; max-width: 96vw"
     >
       <NForm label-placement="top" size="small">
+        <AppealLink v-if="editTaskId" :key="editTaskId" :task="editTaskId" :contractor="taskForm.contractor_id"/>
         <NFormItem label="Заголовок *">
           <NInput v-model:value="taskForm.title" placeholder="Например: Позвонить по продлению договора ТО" />
         </NFormItem>

@@ -91,6 +91,7 @@ func (h *Handler) Mount(r chi.Router) {
 			cr.With(platform.RequirePermission("crm.calendar.view")).Get("/applications/calendar", h.listCalendarEvents)
 			h.mountSchedule(cr)
 			h.mountAssignments(cr)
+			h.mountAppeals(cr)
 			cr.With(platform.RequirePermission("crm.application.view")).Get("/applications/{id}", h.getApplication)
 			cr.With(platform.RequirePermission("crm.application.create")).Post("/applications", h.createApplication)
 			cr.With(platform.RequirePermission("crm.application.update")).Put("/applications/{id}", h.updateApplication)
@@ -890,6 +891,7 @@ func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 	from, _ := parseDateParam(r.URL.Query().Get("from"))
 	to, _ := parseDateParam(r.URL.Query().Get("to"))
 	items, err := h.svc.ListCertificates(r.Context(), ac, CertificateFilter{
+		Unlinked:      r.URL.Query().Get("unlinked") == "true",
 		From:          from,
 		To:            to,
 		EngineerID:    parseOptionalInt64(r.URL.Query().Get("engineer_id")),

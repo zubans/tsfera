@@ -1027,7 +1027,21 @@ func (s *Service) SyncMissedCallPool(ctx context.Context) (int, error) {
 // BlindTransfer отправляет команду перевода звонка на внешний номер через МТС ВАТС API.
 func (s *Service) BlindTransfer(ctx context.Context, auth *platform.AuthContext, externalCallID, targetPhone string) error {
 	if strings.HasPrefix(externalCallID, "mango:") {
-		return s.mangoAdapter().Transfer(ctx, strings.TrimPrefix(externalCallID, "mango:"), targetPhone)
+		key := strings.TrimPrefix(externalCallID, "mango:")
+		if strings.HasPrefix(key, "entry:") {
+			rec, err := s.repo.GetCallByExternalID(ctx, externalCallID)
+			if err != nil {
+				return err
+			}
+			if rec == nil {
+				return platform.NewNotFound("Звонок не найден")
+			}
+			key, err = mangoLegID(rec)
+			if err != nil {
+				return err
+			}
+		}
+		return s.mangoAdapter().Transfer(ctx, key, targetPhone)
 	}
 	if s.cfg.TelephonyProvider == "mango" {
 		return platform.NewValidation("Вызов не принадлежит MANGO", nil)
@@ -1099,7 +1113,24 @@ func (s *Service) GetCallRecordMP3(ctx context.Context, callID int64) (string, [
 		if !ok {
 			return "", nil, platform.NewNotConfigured("Хранилище записей не настроено")
 		}
-		id, err := store.GetMangoRecording(ctx, strings.TrimPrefix(rec.ExternalCallID, "mango:"))
+		key, err := mangoLegID(rec)
+		if err != nil {
+			return "", nil, err
+		}
+		id, err := store.GetMangoRecording(ctx, key)
+		if errors.Is(err, platform.ErrNotFound) {
+			var group mangoGroup
+			if json.Unmarshal(rec.RawPayload, &group) == nil {
+				for k := range group.Legs {
+					if k != key {
+						id, err = store.GetMangoRecording(ctx, k)
+						if !errors.Is(err, platform.ErrNotFound) {
+							break
+						}
+					}
+				}
+			}
+		}
 		if err != nil {
 			return "", nil, err
 		}

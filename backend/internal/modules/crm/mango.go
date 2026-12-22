@@ -178,19 +178,27 @@ func (s *Service) HandleMangoWebhook(ctx context.Context, kind string, values ur
 	s.telephonyMu.Lock()
 	defer s.telephonyMu.Unlock()
 	id := "mango:" + event.CallID
+	if event.EntryID != "" {
+		id = "mango:entry:" + event.EntryID
+	}
 	previous, err := s.repo.GetCallByExternalID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	group := mangoGroup{Legs: map[string]mangoLeg{}}
 	if previous != nil {
-		var old struct {
-			Seq int64 `json:"mango_seq"`
+		if err := json.Unmarshal(previous.RawPayload, &group); err != nil {
+			return nil, err
 		}
-		_ = json.Unmarshal(previous.RawPayload, &old)
-		if old.Seq >= seq {
-			return previous, nil
+		if len(group.Legs) == 0 && group.CallID != "" {
+			group.Legs[group.CallID] = mangoLeg{Seq: group.Seq, Ended: previous.EndedAt != nil}
 		}
 	}
+	leg, exists := group.Legs[event.CallID]
+	if exists && (leg.Seq >= seq || leg.Ended) {
+		return previous, nil
+	}
+	group.Legs[event.CallID] = mangoLeg{Seq: seq, Ended: event.State == "Disconnected"}
 	direction, extension := "inbound", string(event.To.Extension)
 	if event.From.Extension != "" {
 		direction = "outbound"
@@ -218,14 +226,37 @@ func (s *Service) HandleMangoWebhook(ctx context.Context, kind string, values ur
 	default:
 		return nil, platform.NewValidation("Неизвестное состояние MANGO", nil)
 	}
-	if previous == nil && input.Payload.StartTime == 0 {
+	if previous == nil {
 		input.Payload.StartTime = stamp * 1000
+	} else {
+		input.Payload.StartTime = previous.StartedAt.UnixMilli()
+		input.Direction = previous.Direction
+		input.CallerPhone = previous.CallerPhone
+		input.CalleePhone = previous.CalleePhone
 	}
-	// Запоздавшее состояние не должно воскресить завершённый вызов.
-	if previous != nil && previous.EndedAt != nil && event.State != "Disconnected" {
-		return previous, nil
+	if event.State != "Disconnected" {
+		group.CallID = event.CallID
+	} else {
+		// A released routing leg need not end the customer conversation.
+		for key, other := range group.Legs {
+			if !other.Ended {
+				if group.Legs[group.CallID].Ended || group.CallID == "" {
+					group.CallID = key
+				}
+				input.EventType = ""
+				input.Payload.EndTime = 0
+				input.Status = "ringing"
+				if previous != nil && previous.AnswerTime != nil {
+					input.Status = "answered"
+				}
+				break
+			}
+		}
 	}
-	normalized, _ := json.Marshal(map[string]any{"provider": "mango", "mango_seq": seq, "entry_id": event.EntryID, "event": json.RawMessage(raw)})
+	if group.CallID == "" {
+		group.CallID = event.CallID
+	}
+	normalized, _ := json.Marshal(map[string]any{"provider": "mango", "mango_seq": seq, "leg_id": event.CallID, "legs": group.Legs, "call_id": group.CallID, "entry_id": event.EntryID, "event": json.RawMessage(raw)})
 	return s.applyCallEvent(ctx, input, normalized)
 }
 
@@ -431,4 +462,25 @@ func (r *PgRepository) GetMangoRecording(ctx context.Context, callID string) (st
 func (r *PgRepository) SaveMangoCommandResult(ctx context.Context, id, result string) error {
 	_, err := r.db.Exec(ctx, `INSERT INTO crm_telephony_command_results(provider,command_id,result) VALUES('mango',$1,$2) ON CONFLICT(provider,command_id) DO UPDATE SET result=EXCLUDED.result,received_at=now()`, id, result)
 	return err
+}
+
+type mangoLeg struct {
+	Seq   int64 `json:"seq"`
+	Ended bool  `json:"ended"`
+}
+type mangoGroup struct {
+	Seq    int64               `json:"mango_seq"`
+	CallID string              `json:"call_id"`
+	Legs   map[string]mangoLeg `json:"legs"`
+}
+
+func mangoLegID(rec *CallRecord) (string, error) {
+	if !strings.HasPrefix(rec.ExternalCallID, "mango:entry:") {
+		return strings.TrimPrefix(rec.ExternalCallID, "mango:"), nil
+	}
+	var g mangoGroup
+	if json.Unmarshal(rec.RawPayload, &g) != nil || g.CallID == "" {
+		return "", platform.NewNotFound("Не найден этап MANGO")
+	}
+	return g.CallID, nil
 }
