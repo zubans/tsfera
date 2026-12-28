@@ -906,9 +906,10 @@ func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 		SubdivisionScope: strings.TrimSpace(r.URL.Query().Get("subdivision_scope")),
 		PaymentMethods:   parseStringList(r, "payment_method", "payment_methods"),
 		WorkTypes:        parseStringList(r, "work_type", "work_types"),
-		ZeroOnly:       r.URL.Query().Get("zero_only") == "true",
-		TypeJobOnly:    r.URL.Query().Get("type_job_only") == "true",
-		Limit:          limit,
+		ZeroOnly:         r.URL.Query().Get("zero_only") == "true",
+		TypeJobOnly:      r.URL.Query().Get("type_job_only") == "true",
+		PartsFilter:      strings.TrimSpace(r.URL.Query().Get("parts_filter")),
+		Limit:            limit,
 		Offset:         offset,
 	})
 	if err != nil {

@@ -317,6 +317,8 @@ type SubdivisionSumReportRow struct {
 type AmountSparePartsReport struct {
 	TotalCostOfParts  float64 `json:"total_cost_of_parts"`
 	CertificatesCount int     `json:"certificates_count"`
+	ZeroPartsCount    int     `json:"zero_parts_count"`
+	WithPartsCount    int     `json:"with_parts_count"`
 }
 
 type CallConversionRow struct {

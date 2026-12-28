@@ -194,8 +194,14 @@ async function openEngineerCertificates(row: EngineerReportRow, mode: DrilldownM
   }
 }
 
-async function openSparePartsCertificates() {
-  drilldownTitle.value = 'Стоимость запчастей — акты за период'
+async function openSparePartsCertificates(partsFilter: 'all' | 'zero' | 'nonzero' = 'all') {
+  const modeLabel =
+    partsFilter === 'zero'
+      ? 'без запчастей (0 ₽)'
+      : partsFilter === 'nonzero'
+        ? 'с запчастями (> 0 ₽)'
+        : 'все акты за период'
+  drilldownTitle.value = `Стоимость запчастей — ${modeLabel}`
   drilldownOpen.value = true
   drilldownLoading.value = true
   drilldownError.value = ''
@@ -215,6 +221,7 @@ async function openSparePartsCertificates() {
     if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
     if (userIds.value.length) params.set('engineer_ids', userIds.value.join(','))
     if (paymentMethods.value.length) params.set('payment_methods', paymentMethods.value.join(','))
+    if (partsFilter !== 'all') params.set('parts_filter', partsFilter)
     const res = await requestJSON<Certificate[]>(`/api/v1/crm/certificates?${params.toString()}`)
     drilldownCerts.value = Array.isArray(res) ? res : []
   } catch (err) {
@@ -260,6 +267,13 @@ const drilldownColumns: DataTableColumns<Certificate> = [
     width: 115,
     align: 'right',
     render: (r) => formatMoneyRUB(r.paid_amount)
+  },
+  {
+    title: 'Запчасти',
+    key: 'cost_of_parts',
+    width: 115,
+    align: 'right',
+    render: (r) => formatMoneyRUB(r.cost_of_parts || 0)
   },
   { title: 'Комментарий', key: 'comment', minWidth: 160, ellipsis: { tooltip: true }, render: (r) => r.comment || '—' },
   {
@@ -802,7 +816,7 @@ onMounted(() => {
       title="Стоимость запчастей по выполненным актам"
       size="small"
     >
-      <NGrid :cols="2" :x-gap="16" v-if="sparePartsReport">
+      <NGrid :cols="4" :x-gap="16" v-if="sparePartsReport">
         <NGi>
           <NStatistic
             label="Итого стоимость запчастей"
@@ -810,16 +824,48 @@ onMounted(() => {
           />
         </NGi>
         <NGi>
-          <NStatistic label="Количество актов">
+          <NStatistic label="Всего актов">
             <template #default>
               <NButton
                 v-if="sparePartsReport.certificates_count > 0"
                 text
                 type="primary"
                 style="font-size: 24px; font-weight: 500"
-                @click="openSparePartsCertificates"
+                @click="openSparePartsCertificates('all')"
               >
                 {{ sparePartsReport.certificates_count }}
+              </NButton>
+              <span v-else>0</span>
+            </template>
+          </NStatistic>
+        </NGi>
+        <NGi>
+          <NStatistic label="С запчастями (> 0 ₽)">
+            <template #default>
+              <NButton
+                v-if="(sparePartsReport.with_parts_count ?? 0) > 0"
+                text
+                type="primary"
+                style="font-size: 24px; font-weight: 500"
+                @click="openSparePartsCertificates('nonzero')"
+              >
+                {{ sparePartsReport.with_parts_count }}
+              </NButton>
+              <span v-else>0</span>
+            </template>
+          </NStatistic>
+        </NGi>
+        <NGi>
+          <NStatistic label="Без запчастей (0 ₽)">
+            <template #default>
+              <NButton
+                v-if="(sparePartsReport.zero_parts_count ?? 0) > 0"
+                text
+                type="primary"
+                style="font-size: 24px; font-weight: 500"
+                @click="openSparePartsCertificates('zero')"
+              >
+                {{ sparePartsReport.zero_parts_count }}
               </NButton>
               <span v-else>0</span>
             </template>

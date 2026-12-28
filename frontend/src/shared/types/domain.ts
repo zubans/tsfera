@@ -761,6 +761,8 @@ export interface SubdivisionSumReportRow {
 export interface AmountSparePartsReport {
   total_cost_of_parts: number
   certificates_count: number
+  zero_parts_count?: number
+  with_parts_count?: number
 }
 
 export interface CallConversionRow {
