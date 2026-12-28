@@ -10,6 +10,7 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NColorPicker,
   NInputNumber,
   NSelect,
   NSwitch,
@@ -271,6 +272,7 @@ async function saveUser() {
   try {
     const payload = {
       ...userForm.value,
+      color: userForm.value.color || '',
       email: userForm.value.email?.trim() ? userForm.value.email.trim() : null
     }
     if (editUserId.value) {
@@ -672,7 +674,15 @@ const userColumns: DataTableColumns<User> = [
         </NFormItem>
         <NFormItem label="Корп. телефон"><NInput v-model:value="userForm.corporate_phone_number" /></NFormItem>
         <NFormItem label="Путь к аватару"><NInput v-model:value="userForm.avatar_path" placeholder="/uploads/avatars/..." /></NFormItem>
-        <NFormItem label="Цвет в календаре"><NInput v-model:value="userForm.color" /></NFormItem>
+        <NFormItem label="Цвет в календаре">
+          <NColorPicker
+            v-model:value="userForm.color"
+            :modes="['hex']"
+            :show-alpha="false"
+            :actions="['clear']"
+            :swatches="['#2cd8c4', '#18a058', '#2080f0', '#f0a020', '#d03050', '#8a2be2', '#00bcd4', '#ff7043', '#607d8b']"
+          />
+        </NFormItem>
         <NFormItem label="Инженер / Диспетчер">
           <NSpace>
             <NSwitch v-model:value="userForm.is_engineer" /> Инженер
