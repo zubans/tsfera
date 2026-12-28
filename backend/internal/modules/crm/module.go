@@ -97,6 +97,7 @@ func (m *Module) Permissions() []platform.PermissionDef {
 		{Key: "crm.subdivision.manage", Group: "CRM", Resource: "subdivision", Action: "manage", Description: "Управление подразделениями"},
 		{Key: "crm.sip.manage", Group: "CRM", Resource: "sip", Action: "manage", Description: "Управление SIP-аккаунтами"},
 		{Key: "crm.certificate.update_any", Group: "CRM", Resource: "certificate", Action: "update_any", Description: "Редактирование и создание любых актов без ограничений инженера"},
+		{Key: "crm.certificate.view_any", Group: "CRM", Resource: "certificate", Action: "view_any", Description: "Просмотр актов любых исполнителей"},
 		{Key: "crm.analytic.view", Group: "CRM", Resource: "analytic", Action: "view", Description: "Просмотр анкет контроля качества и вопросов"},
 		{Key: "crm.analytic.manage", Group: "CRM", Resource: "analytic", Action: "manage", Description: "Управление анкетами контроля качества и вопросами"},
 		{Key: "crm.banner.manage", Group: "CRM", Resource: "banner", Action: "manage", Description: "Управление баннерами (фото до/после для инженеров)"},
