@@ -296,13 +296,14 @@ type DaDataAddressSuggestion struct {
 
 // Расширенные структуры фильтров для отчётов и списков.
 type ReportFilter struct {
-	From           time.Time
-	To             time.Time
-	EngineerID     *int64
-	SubdivisionIDs []int64
-	UserIDs        []int64
-	PaymentMethods []string
-	WorkTypes      []string
+	From             time.Time
+	To               time.Time
+	EngineerID       *int64
+	SubdivisionIDs   []int64
+	SubdivisionScope string
+	UserIDs          []int64
+	PaymentMethods   []string
+	WorkTypes        []string
 }
 
 type SubdivisionSumReportRow struct {
