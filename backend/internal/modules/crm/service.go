@@ -1305,7 +1305,24 @@ func (s *Service) ListCertificates(ctx context.Context, auth *platform.AuthConte
 		uid := auth.UserID
 		f.EngineerID = &uid
 	}
-	return s.repo.ListCertificates(ctx, f)
+	items, err := s.repo.ListCertificates(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if s.users != nil && len(items) > 0 {
+		cache := map[int64]*UserBrief{}
+		for i := range items {
+			if u := s.resolveUserCached(ctx, items[i].EngineerID, cache); u != nil {
+				items[i].EngineerName = u.FullName
+			}
+			for j := range items[i].Executors {
+				if u := s.resolveUserCached(ctx, items[i].Executors[j].UserID, cache); u != nil {
+					items[i].Executors[j].FullName = u.FullName
+				}
+			}
+		}
+	}
+	return items, nil
 }
 
 func hasCertificateExecutor(executors []CertificateExecutor, uid int64) bool {
