@@ -49,6 +49,8 @@ var permissionTitles = map[string]string{
 
 	"crm.certificate.export":          "Выгрузка актов",
 	"crm.certificate.update_executor": "Смена исполнителя в акте",
+	"crm.certificate.update_any":      "Редактирование и создание актов любых исполнителей",
+	"crm.certificate.view_any":        "Просмотр актов любых исполнителей",
 
 	"crm.contractor.view_restricted": "Просмотр контрагентов с ограниченным доступом",
 	"crm.contract.export":            "Выгрузка договоров ТО",

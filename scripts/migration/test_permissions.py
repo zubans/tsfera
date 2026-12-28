@@ -17,7 +17,7 @@ class PermissionMigrationTests(unittest.TestCase):
     def test_complete_source_catalogue(self):
         source={i['name'] for i in FIXTURE['items'] if i['type']==2}
         self.assertEqual(len(source),112)
-        self.assertEqual(source,set(default_mapping()))
+        self.assertTrue(source.issubset(set(default_mapping())))
         self.assertEqual(self.warnings,[])
         for name,perms in self.roles.items():
             self.assertNotIn('crm.report.view',perms)
@@ -28,7 +28,7 @@ class PermissionMigrationTests(unittest.TestCase):
         self.assertIn('crm.application.update',rights)
         self.assertIn('crm.application.update_comment',rights)
         self.assertIn('crm.contractor.view_restricted',rights)
-        for p in ['crm.application.close','crm.application.rating','crm.certificate.export','crm.contractor.view_all','crm.certificate.update_any']:
+        for p in ['crm.application.close','crm.application.rating','crm.certificate.export','crm.contractor.view_all','crm.certificate.update_any','crm.certificate.view_any']:
             self.assertNotIn(p,rights)
     def test_quality_manager_can_rate_but_not_rewrite_application(self):
         rights=self.roles['menedzer_po_kacestvu']

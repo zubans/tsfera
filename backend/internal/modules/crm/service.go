@@ -1301,7 +1301,7 @@ func (s *Service) broadcastCalendarUpdate(appID int64) {
 // --- Certificates ---
 
 func (s *Service) ListCertificates(ctx context.Context, auth *platform.AuthContext, f CertificateFilter) ([]Certificate, error) {
-	if auth != nil && !hasFullContractorAccess(auth) {
+	if auth != nil && !hasFullContractorAccess(auth) && !auth.HasPermission("crm.certificate.view_any") {
 		uid := auth.UserID
 		f.EngineerID = &uid
 	}
@@ -1325,7 +1325,7 @@ func (s *Service) GetCertificate(ctx context.Context, auth *platform.AuthContext
 	if cert == nil {
 		return nil, platform.NewNotFound("Акт выполненных работ не найден")
 	}
-	if auth != nil && !hasFullContractorAccess(auth) && cert.EngineerID != auth.UserID && !hasCertificateExecutor(cert.Executors, auth.UserID) {
+	if auth != nil && !hasFullContractorAccess(auth) && !auth.HasPermission("crm.certificate.view_any") && cert.EngineerID != auth.UserID && !hasCertificateExecutor(cert.Executors, auth.UserID) {
 		return nil, platform.NewForbidden("Нет доступа к акту другого инженера")
 	}
 	s.enrichCertificateUsers(ctx, cert)

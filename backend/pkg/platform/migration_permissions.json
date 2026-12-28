@@ -136,6 +136,12 @@
   "common.certificate_of_completion.update_executor": [
     "crm.certificate.update_executor"
   ],
+  "common.certificate_of_completion.update_others": [
+    "crm.certificate.update_any"
+  ],
+  "common.certificate_of_completion.view_others": [
+    "crm.certificate.view_any"
+  ],
   "common.application_for_technical_work.update_comment": [
     "crm.application.update_comment"
   ],
