@@ -1021,12 +1021,15 @@ func (r *PgRepository) AmountSparePartsReport(ctx context.Context, f ReportFilte
 	}
 	var out AmountSparePartsReport
 	err := r.db.QueryRow(ctx, fmt.Sprintf(`
-		SELECT COALESCE(SUM(c.cost_of_parts), 0), COUNT(*)
+		SELECT COALESCE(SUM(c.cost_of_parts), 0),
+		       COUNT(*),
+		       COUNT(*) FILTER (WHERE COALESCE(c.cost_of_parts, 0) = 0),
+		       COUNT(*) FILTER (WHERE COALESCE(c.cost_of_parts, 0) > 0)
 		FROM crm_certificates c
 		LEFT JOIN crm_applications a ON a.id = c.application_id
 		LEFT JOIN crm_contractors ct ON ct.id = c.contractor_id
 		WHERE %s
-	`, strings.Join(where, " AND ")), args...).Scan(&out.TotalCostOfParts, &out.CertificatesCount)
+	`, strings.Join(where, " AND ")), args...).Scan(&out.TotalCostOfParts, &out.CertificatesCount, &out.ZeroPartsCount, &out.WithPartsCount)
 	return &out, err
 }
 

@@ -60,9 +60,10 @@ type CertificateFilter struct {
 	SubdivisionScope string
 	PaymentMethods   []string
 	WorkTypes        []string
-	ZeroOnly       bool
-	TypeJobOnly    bool
-	Limit          int
+	ZeroOnly         bool
+	TypeJobOnly      bool
+	PartsFilter      string
+	Limit            int
 	Offset         int
 }
 

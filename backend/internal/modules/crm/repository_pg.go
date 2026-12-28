@@ -1517,6 +1517,12 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 	if f.TypeJobOnly {
 		where = append(where, `(cert.work_types @> '["ТО"]'::jsonb OR cert.maintenance_contract_id IS NOT NULL)`)
 	}
+	switch f.PartsFilter {
+	case "zero":
+		where = append(where, "COALESCE(cert.cost_of_parts, 0) = 0")
+	case "nonzero":
+		where = append(where, "COALESCE(cert.cost_of_parts, 0) > 0")
+	}
 	args = append(args, limit, offset)
 	sql := fmt.Sprintf("%s WHERE %s ORDER BY cert.work_date DESC, cert.id DESC LIMIT $%d OFFSET $%d",
 		selectCertificateSQL, strings.Join(where, " AND "), idx, idx+1)
