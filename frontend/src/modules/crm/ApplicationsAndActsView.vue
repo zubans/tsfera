@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppealPicker from './AppealPicker.vue'
 import BusinessDataDetails from './BusinessDataDetails.vue'
+import CertificateViewModal from './CertificateViewModal.vue'
 import { ref, computed, watch, onMounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -13,6 +14,7 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NDatePicker,
   NInputNumber,
   NSelect,
   NSwitch,
@@ -28,6 +30,7 @@ import { requestJSON, ApiError } from '@/shared/api/http'
 import { downloadFile, openPrintTab } from '@/shared/api/download'
 import {
   formatDateOnly,
+  formatDateRangeParam,
   formatDateTime,
   formatMoneyRUB,
   documentStatusLabel,
@@ -43,6 +46,7 @@ import type {
   Contractor,
   ContractorAddress,
   UserBrief,
+  Subdivision,
   RefItem,
   CRMEnums,
   Analytic,
@@ -181,6 +185,96 @@ const appSortOptions = [
   { label: 'По плановой сумме (убыв.)', value: 'planned_sum_desc' }
 ]
 
+const certSortOptions = [
+  { label: 'По дате работ (сначала новые)', value: '' },
+  { label: 'По дате работ (сначала старые)', value: 'date_asc' },
+  { label: 'По сумме (убыв.)', value: 'sum_desc' },
+  { label: 'По сумме (возр.)', value: 'sum_asc' },
+  { label: 'По номеру (убыв.)', value: 'number_desc' },
+  { label: 'По номеру (возр.)', value: 'number_asc' }
+]
+
+const subdivisions = ref<Subdivision[]>([])
+const viewCertOpen = ref(false)
+const viewCertId = ref<number | null>(null)
+const certDateRange = ref<[number, number] | null>(null)
+const certStatus = ref<number | null>(null)
+const certAddress = ref('')
+const certNumber = ref('')
+const certContractorQ = ref('')
+const certEngineerId = ref<number | null>(null)
+const certWorkTypes = ref<string[]>([])
+const certSubdivisionId = ref<number | null>(null)
+const certHasRecommendation = ref(false)
+const certOrderBy = ref('')
+
+const certWorkTypeOptions = computed(() => {
+  const seen = new Set<string>()
+  const out: { label: string; value: string }[] = []
+  for (const raw of enums.value.work_types ?? []) {
+    const label = raw.trim()
+    if (!label || seen.has(label)) continue
+    seen.add(label)
+    out.push({ label, value: label })
+  }
+  return out
+})
+
+const certStatusOptions = computed(() =>
+  (enums.value.document_statuses ?? []).map((s) => ({ label: s.label, value: s.id }))
+)
+
+function buildCertQueryParams(): URLSearchParams {
+  const params = new URLSearchParams()
+  params.set('limit', '200')
+  if (orphanActs.value) params.set('unlinked', 'true')
+  const rangeStr = formatDateRangeParam(certDateRange.value)
+  if (rangeStr) params.set('range', rangeStr)
+  if (certStatus.value != null) params.set('status', String(certStatus.value))
+  if (certAddress.value.trim()) params.set('address', certAddress.value.trim())
+  if (certNumber.value.trim()) params.set('number', certNumber.value.trim())
+  if (certContractorQ.value.trim()) params.set('contractor_q', certContractorQ.value.trim())
+  if (certEngineerId.value != null) params.set('engineer_id', String(certEngineerId.value))
+  if (certSubdivisionId.value != null) params.set('subdivision_ids', String(certSubdivisionId.value))
+  for (const wt of certWorkTypes.value) params.append('work_types', wt)
+  if (certHasRecommendation.value) params.set('has_recommendation', 'true')
+  if (certOrderBy.value) params.set('order_by', certOrderBy.value)
+  return params
+}
+
+async function loadCertificates() {
+  loading.value = true
+  errorMsg.value = ''
+  try {
+    const data = await requestJSON<Certificate[]>(`/api/v1/crm/certificates?${buildCertQueryParams().toString()}`)
+    certificates.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    errorMsg.value = e instanceof ApiError ? e.message : 'Ошибка загрузки актов'
+  } finally {
+    loading.value = false
+  }
+}
+
+function resetCertFilters() {
+  certDateRange.value = null
+  certStatus.value = null
+  certAddress.value = ''
+  certNumber.value = ''
+  certContractorQ.value = ''
+  certEngineerId.value = null
+  certWorkTypes.value = []
+  certSubdivisionId.value = null
+  certHasRecommendation.value = false
+  certOrderBy.value = ''
+  orphanActs.value = false
+  void loadCertificates()
+}
+
+function openCertificateCard(id: number) {
+  viewCertId.value = id
+  viewCertOpen.value = true
+}
+
 const analyticStatusOptions = [
   { label: 'Активна', value: 1 },
   { label: 'Закрыта', value: 2 }
@@ -227,10 +321,11 @@ async function loadData() {
       noteRes,
       bannersRes,
       aqRes,
-      analyticsRes
+      analyticsRes,
+      subRes
     ] = await Promise.allSettled([
       requestJSON<Application[]>(appUrl),
-      requestJSON<Certificate[]>('/api/v1/crm/certificates?limit=100&unlinked='+orphanActs.value),
+      requestJSON<Certificate[]>(`/api/v1/crm/certificates?${buildCertQueryParams().toString()}`),
       requestJSON<{ items: Contractor[] }>('/api/v1/crm/contractors?limit=100'),
       requestJSON<UserBrief[]>('/api/v1/crm/workers?engineer=true'),
       requestJSON<CRMEnums>('/api/v1/crm/enums'),
@@ -238,7 +333,8 @@ async function loadData() {
       requestJSON<RefItem[]>('/api/v1/crm/refs/special_note'),
       requestJSON<{ before_create?: Banner[]; after_create?: Banner[] }>('/api/v1/crm/banners/for-engineer'),
       requestJSON<AnalyticQuestion[]>('/api/v1/crm/analytic-questions?active=true'),
-      requestJSON<Analytic[]>('/api/v1/crm/analytics?limit=100')
+      requestJSON<Analytic[]>('/api/v1/crm/analytics?limit=100'),
+      requestJSON<Subdivision[]>('/api/v1/crm/subdivisions')
     ])
     if (appsRes.status === 'fulfilled') applications.value = appsRes.value ?? []
     if (certsRes.status === 'fulfilled') certificates.value = certsRes.value ?? []
@@ -258,6 +354,9 @@ async function loadData() {
     }
     if (analyticsRes.status === 'fulfilled' && Array.isArray(analyticsRes.value)) {
       analytics.value = analyticsRes.value
+    }
+    if (subRes.status === 'fulfilled' && Array.isArray(subRes.value)) {
+      subdivisions.value = subRes.value
     }
   } catch (err) {
     errorMsg.value = err instanceof ApiError ? err.message : 'Ошибка загрузки данных'
@@ -683,25 +782,44 @@ const appColumns: DataTableColumns<Application> = [
 ]
 
 const certColumns: DataTableColumns<Certificate> = [
- {title:'Обращение',key:'appeal',render:r=>appealButton(r.application_id)},
-  { title: 'Номер', key: 'number', render: (r) => r.number ?? r.id },
-  { title: 'Связи и данные', key: 'details', render: (r) => h(NButton, { size: 'tiny', onClick: () => showImportedDetails(r) }, { default: () => 'Подробнее' }) },
-  { title: 'ID', key: 'id', width: 65 },
-  { title: 'Дата работ', key: 'work_date', render: (r) => formatDateOnly(r.work_date) },
-  { title: 'Контрагент', key: 'contractor_name' },
+  { title: 'Обращение', key: 'appeal', width: 105, render: (r) => appealButton(r.application_id) },
+  { title: 'Номер', key: 'number', width: 85, render: (r) => r.number ?? r.id },
+  {
+    title: 'Связи и данные',
+    key: 'details',
+    width: 115,
+    render: (r) => h(NButton, { size: 'tiny', onClick: () => showImportedDetails(r) }, { default: () => 'Подробнее' })
+  },
+  {
+    title: 'ID',
+    key: 'id',
+    width: 80,
+    render: (r) =>
+      h(
+        NButton,
+        { text: true, type: 'primary', onClick: () => openCertificateCard(r.id) },
+        { default: () => String(r.id) }
+      )
+  },
+  { title: 'Дата работ', key: 'work_date', width: 105, render: (r) => formatDateOnly(r.work_date) },
+  { title: 'Контрагент', key: 'contractor_name', minWidth: 180, ellipsis: { tooltip: true } },
   {
     title: 'Инженер',
     key: 'engineer_name',
+    minWidth: 180,
+    ellipsis: { tooltip: true },
     render: (r) =>
       r.executors && r.executors.length > 0
         ? `${r.engineer_name || ''} (${r.executors.map((e) => `${e.full_name || `#${e.user_id}`}: ${formatMoneyRUB(e.sum)}`).join(', ')})`
         : r.engineer_name || '—'
   },
-  { title: 'Сумма', key: 'total_amount', render: (r) => formatMoneyRUB(r.total_amount) },
-  { title: 'Оплачено', key: 'paid_amount', render: (r) => formatMoneyRUB(r.paid_amount) },
+  { title: 'Сумма', key: 'total_amount', width: 115, align: 'right', render: (r) => formatMoneyRUB(r.total_amount) },
+  { title: 'Оплачено', key: 'paid_amount', width: 110, align: 'right', render: (r) => formatMoneyRUB(r.paid_amount) },
   {
     title: 'Работы',
     key: 'work_types',
+    minWidth: 200,
+    ellipsis: { tooltip: true },
     render: (r) => (r.work_types ?? []).join(', ') || '—'
   },
   {
@@ -876,14 +994,91 @@ onMounted(async () => {
       </NTabPane>
 
       <NTabPane name="certificates" tab="Акты выполненных работ">
+        <NCard size="small" style="margin-bottom: 12px">
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+            <NDatePicker
+              v-model:value="certDateRange"
+              type="daterange"
+              clearable
+              format="dd.MM.yyyy"
+              start-placeholder="Период с"
+              end-placeholder="по"
+              style="width: 245px"
+            />
+            <NSelect
+              v-model:value="certStatus"
+              clearable
+              placeholder="Статус"
+              style="width: 155px"
+              :options="certStatusOptions"
+            />
+            <NInput
+              v-model:value="certNumber"
+              clearable
+              placeholder="Номер акта"
+              style="width: 125px"
+              @keyup.enter="void loadCertificates()"
+            />
+            <NInput
+              v-model:value="certContractorQ"
+              clearable
+              placeholder="Контрагент"
+              style="width: 190px"
+              @keyup.enter="void loadCertificates()"
+            />
+            <NInput
+              v-model:value="certAddress"
+              clearable
+              placeholder="Адрес"
+              style="width: 200px"
+              @keyup.enter="void loadCertificates()"
+            />
+            <NSelect
+              v-model:value="certEngineerId"
+              clearable
+              filterable
+              placeholder="Исполнитель"
+              style="width: 210px"
+              :options="engineers.map((u) => ({ label: u.full_name || u.username, value: u.id }))"
+            />
+            <NSelect
+              v-model:value="certWorkTypes"
+              multiple
+              clearable
+              filterable
+              placeholder="Виды работ"
+              style="width: 240px"
+              :options="certWorkTypeOptions"
+            />
+            <NSelect
+              v-model:value="certSubdivisionId"
+              clearable
+              placeholder="Подразделение"
+              style="width: 175px"
+              :options="subdivisions.map((s) => ({ label: s.name, value: s.id }))"
+            />
+            <NSelect
+              v-model:value="certOrderBy"
+              placeholder="Сортировка"
+              style="width: 230px"
+              :options="certSortOptions"
+            />
+            <NCheckbox v-model:checked="certHasRecommendation">С рекомендацией</NCheckbox>
+            <NCheckbox v-if="auth.hasPerm('crm.appeal.relink')" v-model:checked="orphanActs">
+              На разбор без заявки
+            </NCheckbox>
+            <NButton type="primary" :loading="loading" @click="void loadCertificates()">Фильтр</NButton>
+            <NButton secondary @click="resetCertFilters">Сброс</NButton>
+          </div>
+        </NCard>
         <NSpace justify="space-between" style="margin-bottom: 12px">
           <NSpace>
-            <NCheckbox v-if="auth.hasPerm('crm.appeal.relink')" v-model:checked="orphanActs" @update:checked="()=>loadData()">На разбор без заявки</NCheckbox>
-            <NButton v-if="auth.hasPerm('crm.certificate.export')"
+            <NButton
+              v-if="auth.hasPerm('crm.certificate.export')"
               secondary
               @click="
                 void runExport(
-                  '/api/v1/crm/certificates/export?format=xlsx',
+                  `/api/v1/crm/certificates/export?format=xlsx&${buildCertQueryParams().toString()}`,
                   `certificates-${new Date().toISOString().slice(0, 10)}.xlsx`
                 )
               "
@@ -900,7 +1095,13 @@ onMounted(async () => {
             + Новый акт ТО
           </NButton>
         </NSpace>
-        <NDataTable :columns="certColumns" :data="certificates" :loading="loading" :row-key="(r) => r.id" />
+        <NDataTable
+          :columns="certColumns"
+          :data="certificates"
+          :loading="loading"
+          :row-key="(r) => r.id"
+          :scroll-x="1480"
+        />
       </NTabPane>
 
       <NTabPane name="analytics" tab="Аналитика (Контроль качества)">
@@ -1246,6 +1447,12 @@ onMounted(async () => {
         </NSpace>
       </template>
     </NModal>
+
+    <CertificateViewModal
+      v-model:show="viewCertOpen"
+      :certificate-id="viewCertId"
+      :enums="enums"
+    />
   </div>
 </template>
 

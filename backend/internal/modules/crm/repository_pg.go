@@ -1472,6 +1472,29 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 		args = append(args, *f.ContractorID)
 		idx++
 	}
+	if f.ContractorQuery != "" {
+		where = append(where, fmt.Sprintf("c.name ILIKE $%d", idx))
+		args = append(args, "%"+f.ContractorQuery+"%")
+		idx++
+	}
+	if f.Address != "" {
+		where = append(where, fmt.Sprintf("ca.address ILIKE $%d", idx))
+		args = append(args, "%"+f.Address+"%")
+		idx++
+	}
+	if f.Number != nil {
+		where = append(where, fmt.Sprintf("COALESCE(cert.number, cert.id) = $%d", idx))
+		args = append(args, *f.Number)
+		idx++
+	}
+	if f.Status != nil {
+		where = append(where, fmt.Sprintf("cert.status = $%d", idx))
+		args = append(args, *f.Status)
+		idx++
+	}
+	if f.HasRecommendation {
+		where = append(where, "btrim(COALESCE(cert.recommendation, '')) <> ''")
+	}
 	if f.ApplicationID != nil {
 		where = append(where, fmt.Sprintf("cert.application_id = $%d", idx))
 		args = append(args, *f.ApplicationID)
@@ -1523,9 +1546,22 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 	case "nonzero":
 		where = append(where, "COALESCE(cert.cost_of_parts, 0) > 0")
 	}
+	orderClause := "cert.work_date DESC, cert.id DESC"
+	switch f.OrderBy {
+	case "date_asc":
+		orderClause = "cert.work_date ASC, cert.id ASC"
+	case "sum_desc":
+		orderClause = "cert.total_amount DESC, cert.id DESC"
+	case "sum_asc":
+		orderClause = "cert.total_amount ASC, cert.id ASC"
+	case "number_desc":
+		orderClause = "COALESCE(cert.number, cert.id) DESC, cert.id DESC"
+	case "number_asc":
+		orderClause = "COALESCE(cert.number, cert.id) ASC, cert.id ASC"
+	}
 	args = append(args, limit, offset)
-	sql := fmt.Sprintf("%s WHERE %s ORDER BY cert.work_date DESC, cert.id DESC LIMIT $%d OFFSET $%d",
-		selectCertificateSQL, strings.Join(where, " AND "), idx, idx+1)
+	sql := fmt.Sprintf("%s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
+		selectCertificateSQL, strings.Join(where, " AND "), orderClause, idx, idx+1)
 	rows, err := r.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
