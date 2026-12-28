@@ -25,6 +25,7 @@ import { requestJSON, ApiError } from '@/shared/api/http'
 import { downloadFile, openPrintTab } from '@/shared/api/download'
 import { formatDateRangeParam, formatDateTime, formatMoneyRUB } from '@/shared/utils/format'
 import { exportRowsToCsv, isOfficePlaceholderName, taskTypeLabel } from './crmLabels'
+import CertificateViewModal from './CertificateViewModal.vue'
 import type {
   Subdivision,
   UserBrief,
@@ -112,6 +113,13 @@ const drilldownLoading = ref(false)
 const drilldownError = ref('')
 const drilldownTitle = ref('')
 const drilldownCerts = ref<Certificate[]>([])
+const viewCertOpen = ref(false)
+const viewCertId = ref<number | null>(null)
+
+function openCertificateCard(id: number) {
+  viewCertId.value = id
+  viewCertOpen.value = true
+}
 
 const paymentMethodOptions = computed(() =>
   (props.enums.payment_options ?? []).map((p) => ({ label: p.label, value: p.key }))
@@ -232,7 +240,17 @@ async function openSparePartsCertificates(partsFilter: 'all' | 'zero' | 'nonzero
 }
 
 const drilldownColumns: DataTableColumns<Certificate> = [
-  { title: 'ID', key: 'id', width: 80 },
+  {
+    title: 'ID',
+    key: 'id',
+    width: 85,
+    render: (r) =>
+      h(
+        NButton,
+        { text: true, type: 'primary', onClick: () => openCertificateCard(r.id) },
+        { default: () => String(r.id) }
+      )
+  },
   {
     title: 'Дата работ',
     key: 'work_date',
@@ -970,6 +988,12 @@ onMounted(() => {
         />
       </NDrawerContent>
     </NDrawer>
+
+    <CertificateViewModal
+      v-model:show="viewCertOpen"
+      :certificate-id="viewCertId"
+      :enums="enums"
+    />
   </div>
 </template>
 
