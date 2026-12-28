@@ -1226,6 +1226,11 @@ func (r *PgRepository) EngineersReport(ctx context.Context, f ReportFilter) ([]E
 	if len(f.SubdivisionIDs) > 0 {
 		where = append(where, fmt.Sprintf("COALESCE(a.subdivision_id, ct.subdivision_id) = ANY($%d)", idx))
 		args = append(args, f.SubdivisionIDs)
+		idx++
+	}
+	if len(f.WorkTypes) > 0 {
+		where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM jsonb_array_elements_text(c.work_types) wt WHERE btrim(wt) = ANY($%d))", idx))
+		args = append(args, f.WorkTypes)
 	}
 
 	rows, err := r.db.Query(ctx, fmt.Sprintf(`
@@ -1287,6 +1292,11 @@ func (r *PgRepository) EngineersReport(ctx context.Context, f ReportFilter) ([]E
 	if len(f.SubdivisionIDs) > 0 {
 		appWhere = append(appWhere, fmt.Sprintf("a.subdivision_id = ANY($%d)", appIdx))
 		appArgs = append(appArgs, f.SubdivisionIDs)
+		appIdx++
+	}
+	if len(f.WorkTypes) > 0 {
+		appWhere = append(appWhere, fmt.Sprintf("EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.work_types) wt WHERE btrim(wt) = ANY($%d))", appIdx))
+		appArgs = append(appArgs, f.WorkTypes)
 	}
 	appRows, err := r.db.Query(ctx, fmt.Sprintf(`
 		SELECT a.engineer_id, COALESCE(SUM(a.planned_sum), 0)

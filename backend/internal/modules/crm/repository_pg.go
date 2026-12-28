@@ -1467,6 +1467,34 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 		args = append(args, *f.ApplicationID)
 		idx++
 	}
+	if len(f.SubdivisionIDs) > 0 {
+		where = append(where, fmt.Sprintf("COALESCE((SELECT a.subdivision_id FROM crm_applications a WHERE a.id = cert.application_id), c.subdivision_id) = ANY($%d)", idx))
+		args = append(args, f.SubdivisionIDs)
+		idx++
+	}
+	if len(f.WorkTypes) > 0 {
+		where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM jsonb_array_elements_text(cert.work_types) wt WHERE btrim(wt) = ANY($%d))", idx))
+		args = append(args, f.WorkTypes)
+		idx++
+	}
+	if f.ZeroOnly {
+		if f.EngineerID != nil {
+			where = append(where, fmt.Sprintf(`(
+				(jsonb_array_length(cert.executors) = 0 AND cert.total_amount = 0) OR
+				(jsonb_array_length(cert.executors) > 0 AND EXISTS (
+					SELECT 1 FROM jsonb_array_elements(cert.executors) ex
+					WHERE (ex->>'user_id')::bigint = $%d AND COALESCE((ex->>'sum')::numeric, 0) = 0
+				))
+			)`, idx))
+			args = append(args, *f.EngineerID)
+			idx++
+		} else {
+			where = append(where, "cert.total_amount = 0")
+		}
+	}
+	if f.TypeJobOnly {
+		where = append(where, `(cert.work_types @> '["ТО"]'::jsonb OR cert.maintenance_contract_id IS NOT NULL)`)
+	}
 	args = append(args, limit, offset)
 	sql := fmt.Sprintf("%s WHERE %s ORDER BY cert.work_date DESC, cert.id DESC LIMIT $%d OFFSET $%d",
 		selectCertificateSQL, strings.Join(where, " AND "), idx, idx+1)

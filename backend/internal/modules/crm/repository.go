@@ -49,14 +49,18 @@ type ApplicationFilter struct {
 }
 
 type CertificateFilter struct {
-	Unlinked      bool
-	From          *time.Time
-	To            *time.Time
-	EngineerID    *int64
-	ContractorID  *int64
-	ApplicationID *int64
-	Limit         int
-	Offset        int
+	Unlinked       bool
+	From           *time.Time
+	To             *time.Time
+	EngineerID     *int64
+	ContractorID   *int64
+	ApplicationID  *int64
+	SubdivisionIDs []int64
+	WorkTypes      []string
+	ZeroOnly       bool
+	TypeJobOnly    bool
+	Limit          int
+	Offset         int
 }
 
 type TaskFilter struct {
