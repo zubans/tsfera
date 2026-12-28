@@ -22,7 +22,7 @@ import { ApiError, requestJSON } from '@/shared/api/http'
 import { downloadPostedFile } from '@/shared/api/download'
 import { formatMoneyRUB } from '@/shared/utils/format'
 import { useAuthStore } from '@/stores/auth'
-import type { DailyPlan, PlanFactReport, Subdivision, TimesheetEntry, TimesheetKind, UserBrief } from '@/shared/types/domain'
+import type { Application, DailyPlan, PlanFactReport, Subdivision, TimesheetEntry, TimesheetKind, UserBrief } from '@/shared/types/domain'
 
 const auth = useAuthStore()
 const message = useMessage()
@@ -182,6 +182,44 @@ function editEntry(e: TimesheetEntry) {
 }
 
 const dayEntries = computed(() => (dayModal.value ? entriesFor(dayModal.value.userId, dayModal.value.day) : []))
+const ABSENCE_KINDS = new Set<TimesheetKind>(['vacation', 'sick', 'unpaid', 'reserve'])
+const conflictApps = ref<Application[]>([])
+const conflictsLoading = ref(false)
+
+async function loadAbsenceConflicts() {
+  if (!dayModal.value || !ABSENCE_KINDS.has(entryForm.value.kind) || !entryForm.value.from || !entryForm.value.to) {
+    conflictApps.value = []
+    return
+  }
+  const fromDate = entryForm.value.from.slice(0, 10)
+  const toDate = entryForm.value.to.slice(0, 10)
+  if (!fromDate || !toDate || toDate < fromDate) {
+    conflictApps.value = []
+    return
+  }
+  conflictsLoading.value = true
+  try {
+    const qs = new URLSearchParams({
+      engineer_id: String(dayModal.value.userId),
+      range: `${fromDate}..${toDate}`,
+      limit: '50'
+    })
+    const res = await requestJSON<Application[]>(`/api/v1/crm/applications?${qs.toString()}`)
+    conflictApps.value = (Array.isArray(res) ? res : []).filter((a) => !a.is_complete)
+  } catch {
+    conflictApps.value = []
+  } finally {
+    conflictsLoading.value = false
+  }
+}
+
+watch(
+  () => [dayModal.value?.userId, entryForm.value.kind, entryForm.value.from, entryForm.value.to],
+  () => {
+    void loadAbsenceConflicts()
+  }
+)
+
 const dayTitle = computed(() => {
   if (!dayModal.value) return ''
   const eng = engineers.value.find((e) => e.id === dayModal.value?.userId)
@@ -203,6 +241,9 @@ async function saveEntry() {
       await requestJSON(`/api/v1/crm/timesheet/${entryForm.value.id}`, { method: 'PUT', body: JSON.stringify(body) })
     } else {
       await requestJSON('/api/v1/crm/timesheet', { method: 'POST', body: JSON.stringify(body) })
+    }
+    if (ABSENCE_KINDS.has(entryForm.value.kind) && conflictApps.value.length > 0) {
+      message.warning(`Запись сохранена. На эти даты есть ${conflictApps.value.length} незаверш. заявок — переназначьте их в календаре.`)
     }
     resetEntryForm(dayModal.value.day)
     await loadTimesheet()
@@ -630,6 +671,29 @@ onMounted(async () => {
           <NInput v-model:value="entryForm.comment" />
         </NFormItem>
       </NForm>
+      <NAlert
+        v-if="ABSENCE_KINDS.has(entryForm.kind) && (conflictsLoading || conflictApps.length > 0)"
+        type="warning"
+        title="На эти даты уже назначены заявки"
+        style="margin-top: 8px"
+      >
+        <div v-if="conflictsLoading">Проверяем заявки в календаре...</div>
+        <template v-else>
+          <div style="margin-bottom: 6px">
+            Они <strong>не отменятся автоматически</strong> — переназначьте или перенесите их в календаре:
+          </div>
+          <ul style="margin: 0; padding-left: 18px; font-size: 12px">
+            <li v-for="app in conflictApps" :key="app.id">
+              <strong>№{{ app.id }}</strong> · {{ new Date(app.plan_datetime_from).toLocaleString('ru-RU') }} —
+              {{ app.contractor_name || `#${app.contractor_id}` }}
+              <span v-if="app.address_text"> ({{ app.address_text }})</span>
+            </li>
+          </ul>
+          <router-link to="/crm/calendar" style="display: inline-block; margin-top: 6px; font-size: 12px">
+            Открыть календарь →
+          </router-link>
+        </template>
+      </NAlert>
       <template #footer>
         <NSpace justify="end">
           <NButton v-if="entryForm.id && dayModal" @click="resetEntryForm(dayModal.day)">Новая запись</NButton>
