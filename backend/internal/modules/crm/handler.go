@@ -1478,8 +1478,24 @@ func (h *Handler) saveUserSetting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listEnums(w http.ResponseWriter, r *http.Request) {
+	workTypes := StandardWorkTypes
+	if items, err := h.svc.ListRefItems(r.Context(), "work_type"); err == nil && len(items) > 0 {
+		seen := make(map[string]bool, len(items))
+		dynamic := make([]string, 0, len(items))
+		for _, item := range items {
+			name := strings.TrimSpace(item.Name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			dynamic = append(dynamic, name)
+		}
+		if len(dynamic) > 0 {
+			workTypes = dynamic
+		}
+	}
 	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"work_types": StandardWorkTypes,
+		"work_types": workTypes,
 		"document_statuses": []map[string]any{
 			{"id": StatusActive, "label": StatusActive.Label()},
 			{"id": StatusProcessed, "label": StatusProcessed.Label()},
