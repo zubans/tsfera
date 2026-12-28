@@ -52,11 +52,13 @@ type CertificateFilter struct {
 	Unlinked       bool
 	From           *time.Time
 	To             *time.Time
-	EngineerID     *int64
-	ContractorID   *int64
-	ApplicationID  *int64
+	EngineerID       *int64
+	EngineerIDs      []int64
+	ContractorID     *int64
+	ApplicationID    *int64
 	SubdivisionIDs   []int64
 	SubdivisionScope string
+	PaymentMethods   []string
 	WorkTypes        []string
 	ZeroOnly       bool
 	TypeJobOnly    bool
