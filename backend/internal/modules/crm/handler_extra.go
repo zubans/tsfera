@@ -96,14 +96,19 @@ func (h *Handler) parseReportFilter(r *http.Request, defaultDays int) (ReportFil
 	if t != nil {
 		to = *t
 	}
+	subScope := strings.TrimSpace(r.URL.Query().Get("subdivision_scope"))
+	if subScope != "user" {
+		subScope = "document"
+	}
 	return ReportFilter{
-		From:           from,
-		To:             to,
-		EngineerID:     parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		SubdivisionIDs: parseInt64List(r, "subdivision_id", "subdivision_ids"),
-		UserIDs:        parseInt64List(r, "user_id", "user_ids"),
-		PaymentMethods: parseStringList(r, "payment_method", "payment_methods"),
-		WorkTypes:      parseStringList(r, "work_type", "work_types"),
+		From:             from,
+		To:               to,
+		EngineerID:       parseOptionalInt64(r.URL.Query().Get("engineer_id")),
+		SubdivisionIDs:   parseInt64List(r, "subdivision_id", "subdivision_ids"),
+		SubdivisionScope: subScope,
+		UserIDs:          parseInt64List(r, "user_id", "user_ids"),
+		PaymentMethods:   parseStringList(r, "payment_method", "payment_methods"),
+		WorkTypes:        parseStringList(r, "work_type", "work_types"),
 	}, nil
 }
 

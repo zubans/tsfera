@@ -1224,7 +1224,11 @@ func (r *PgRepository) EngineersReport(ctx context.Context, f ReportFilter) ([]E
 		idx++
 	}
 	if len(f.SubdivisionIDs) > 0 {
-		where = append(where, fmt.Sprintf("COALESCE(a.subdivision_id, ct.subdivision_id) = ANY($%d)", idx))
+		if f.SubdivisionScope == "user" {
+			where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM users_accounts u WHERE u.id = exp.exec_user_id AND u.subdivision_id = ANY($%d))", idx))
+		} else {
+			where = append(where, fmt.Sprintf("COALESCE(a.subdivision_id, ct.subdivision_id) = ANY($%d)", idx))
+		}
 		args = append(args, f.SubdivisionIDs)
 		idx++
 	}
@@ -1290,7 +1294,11 @@ func (r *PgRepository) EngineersReport(ctx context.Context, f ReportFilter) ([]E
 		appIdx++
 	}
 	if len(f.SubdivisionIDs) > 0 {
-		appWhere = append(appWhere, fmt.Sprintf("a.subdivision_id = ANY($%d)", appIdx))
+		if f.SubdivisionScope == "user" {
+			appWhere = append(appWhere, fmt.Sprintf("EXISTS (SELECT 1 FROM users_accounts u WHERE u.id = a.engineer_id AND u.subdivision_id = ANY($%d))", appIdx))
+		} else {
+			appWhere = append(appWhere, fmt.Sprintf("a.subdivision_id = ANY($%d)", appIdx))
+		}
 		appArgs = append(appArgs, f.SubdivisionIDs)
 		appIdx++
 	}

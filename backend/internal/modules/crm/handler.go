@@ -901,8 +901,9 @@ func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 		EngineerID:     parseOptionalInt64(r.URL.Query().Get("engineer_id")),
 		ContractorID:   parseOptionalInt64(r.URL.Query().Get("contractor_id")),
 		ApplicationID:  parseOptionalInt64(r.URL.Query().Get("application_id")),
-		SubdivisionIDs: parseInt64List(r, "subdivision_id", "subdivision_ids"),
-		WorkTypes:      parseStringList(r, "work_type", "work_types"),
+		SubdivisionIDs:   parseInt64List(r, "subdivision_id", "subdivision_ids"),
+		SubdivisionScope: strings.TrimSpace(r.URL.Query().Get("subdivision_scope")),
+		WorkTypes:        parseStringList(r, "work_type", "work_types"),
 		ZeroOnly:       r.URL.Query().Get("zero_only") == "true",
 		TypeJobOnly:    r.URL.Query().Get("type_job_only") == "true",
 		Limit:          limit,
@@ -1478,8 +1479,24 @@ func (h *Handler) saveUserSetting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listEnums(w http.ResponseWriter, r *http.Request) {
+	workTypes := StandardWorkTypes
+	if items, err := h.svc.ListRefItems(r.Context(), "work_type"); err == nil && len(items) > 0 {
+		seen := make(map[string]bool, len(items))
+		dynamic := make([]string, 0, len(items))
+		for _, item := range items {
+			name := strings.TrimSpace(item.Name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			dynamic = append(dynamic, name)
+		}
+		if len(dynamic) > 0 {
+			workTypes = dynamic
+		}
+	}
 	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"work_types": StandardWorkTypes,
+		"work_types": workTypes,
 		"document_statuses": []map[string]any{
 			{"id": StatusActive, "label": StatusActive.Label()},
 			{"id": StatusProcessed, "label": StatusProcessed.Label()},

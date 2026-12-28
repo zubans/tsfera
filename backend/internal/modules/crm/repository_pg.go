@@ -1468,9 +1468,21 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 		idx++
 	}
 	if len(f.SubdivisionIDs) > 0 {
-		where = append(where, fmt.Sprintf("COALESCE((SELECT a.subdivision_id FROM crm_applications a WHERE a.id = cert.application_id), c.subdivision_id) = ANY($%d)", idx))
-		args = append(args, f.SubdivisionIDs)
-		idx++
+		if f.SubdivisionScope == "user" {
+			if f.EngineerID != nil {
+				where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM users_accounts u WHERE u.id = $%d AND u.subdivision_id = ANY($%d))", idx, idx+1))
+				args = append(args, *f.EngineerID, f.SubdivisionIDs)
+				idx += 2
+			} else {
+				where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM users_accounts u WHERE u.id = cert.engineer_id AND u.subdivision_id = ANY($%d))", idx))
+				args = append(args, f.SubdivisionIDs)
+				idx++
+			}
+		} else {
+			where = append(where, fmt.Sprintf("COALESCE((SELECT a.subdivision_id FROM crm_applications a WHERE a.id = cert.application_id), c.subdivision_id) = ANY($%d)", idx))
+			args = append(args, f.SubdivisionIDs)
+			idx++
+		}
 	}
 	if len(f.WorkTypes) > 0 {
 		where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM jsonb_array_elements_text(cert.work_types) wt WHERE btrim(wt) = ANY($%d))", idx))

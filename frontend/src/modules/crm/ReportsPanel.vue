@@ -13,6 +13,8 @@ import {
   NGi,
   NAlert,
   NSwitch,
+  NRadioGroup,
+  NRadioButton,
   NDrawer,
   NDrawerContent,
   NTag,
@@ -91,6 +93,7 @@ const subdivisionIds = ref<number[]>([])
 const userIds = ref<number[]>([])
 const paymentMethods = ref<string[]>([])
 const workTypes = ref<string[]>([])
+const subdivisionScope = ref<'document' | 'user'>('document')
 const hideOfficeAccounts = ref(false)
 const loading = ref(false)
 const errorMsg = ref('')
@@ -148,6 +151,9 @@ function buildReportParams(): URLSearchParams {
   if (activeReport.value === 'engineers' && workTypes.value.length) {
     for (const wt of workTypes.value) params.append('work_types', wt)
   }
+  if (activeReport.value === 'engineers' && subdivisionScope.value === 'user') {
+    params.set('subdivision_scope', 'user')
+  }
   return params
 }
 
@@ -175,6 +181,7 @@ async function openEngineerCertificates(row: EngineerReportRow, mode: DrilldownM
       params.set('range', `${from.toISOString().slice(0, 10)}..${now.toISOString().slice(0, 10)}`)
     }
     if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
+    if (subdivisionScope.value === 'user') params.set('subdivision_scope', 'user')
     for (const wt of workTypes.value) params.append('work_types', wt)
     if (mode === 'zero') params.set('zero_only', 'true')
     if (mode === 'type_job') params.set('type_job_only', 'true')
@@ -702,7 +709,15 @@ onMounted(() => {
       size="small"
     >
       <template #header-extra>
-        <NSpace align="center" :size="10">
+        <NSpace align="center" :size="10" wrap>
+          <NRadioGroup
+            v-model:value="subdivisionScope"
+            size="small"
+            @update:value="loadActiveReport"
+          >
+            <NRadioButton value="document">По филиалу заявки</NRadioButton>
+            <NRadioButton value="user">По филиалу сотрудника</NRadioButton>
+          </NRadioGroup>
           <NSpace align="center" :size="6">
             <NSwitch v-model:value="hideOfficeAccounts" size="small" />
             <span class="switch-label">Скрыть офисные учётки</span>

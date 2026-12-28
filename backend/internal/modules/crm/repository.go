@@ -55,8 +55,9 @@ type CertificateFilter struct {
 	EngineerID     *int64
 	ContractorID   *int64
 	ApplicationID  *int64
-	SubdivisionIDs []int64
-	WorkTypes      []string
+	SubdivisionIDs   []int64
+	SubdivisionScope string
+	WorkTypes        []string
 	ZeroOnly       bool
 	TypeJobOnly    bool
 	Limit          int
