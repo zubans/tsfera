@@ -1457,6 +1457,16 @@ func (r *PgRepository) ListCertificates(ctx context.Context, f CertificateFilter
 		args = append(args, *f.EngineerID)
 		idx++
 	}
+	if len(f.EngineerIDs) > 0 {
+		where = append(where, fmt.Sprintf("cert.engineer_id = ANY($%d)", idx))
+		args = append(args, f.EngineerIDs)
+		idx++
+	}
+	if len(f.PaymentMethods) > 0 {
+		where = append(where, fmt.Sprintf("cert.payment_method = ANY($%d)", idx))
+		args = append(args, f.PaymentMethods)
+		idx++
+	}
 	if f.ContractorID != nil {
 		where = append(where, fmt.Sprintf("cert.contractor_id = $%d", idx))
 		args = append(args, *f.ContractorID)

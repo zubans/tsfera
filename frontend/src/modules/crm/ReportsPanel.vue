@@ -194,6 +194,36 @@ async function openEngineerCertificates(row: EngineerReportRow, mode: DrilldownM
   }
 }
 
+async function openSparePartsCertificates() {
+  drilldownTitle.value = 'Стоимость запчастей — акты за период'
+  drilldownOpen.value = true
+  drilldownLoading.value = true
+  drilldownError.value = ''
+  drilldownCerts.value = []
+  try {
+    const params = new URLSearchParams()
+    params.set('limit', '200')
+    const rangeStr = formatDateRangeParam(dateRange.value)
+    if (rangeStr) {
+      params.set('range', rangeStr)
+    } else {
+      const now = new Date()
+      const from = new Date(now)
+      from.setDate(from.getDate() - 30)
+      params.set('range', `${from.toISOString().slice(0, 10)}..${now.toISOString().slice(0, 10)}`)
+    }
+    if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
+    if (userIds.value.length) params.set('engineer_ids', userIds.value.join(','))
+    if (paymentMethods.value.length) params.set('payment_methods', paymentMethods.value.join(','))
+    const res = await requestJSON<Certificate[]>(`/api/v1/crm/certificates?${params.toString()}`)
+    drilldownCerts.value = Array.isArray(res) ? res : []
+  } catch (err) {
+    drilldownError.value = err instanceof ApiError ? err.message : 'Не удалось загрузить акты'
+  } finally {
+    drilldownLoading.value = false
+  }
+}
+
 const drilldownColumns: DataTableColumns<Certificate> = [
   { title: 'ID', key: 'id', width: 80 },
   {
@@ -780,7 +810,20 @@ onMounted(() => {
           />
         </NGi>
         <NGi>
-          <NStatistic label="Количество актов" :value="sparePartsReport.certificates_count" />
+          <NStatistic label="Количество актов">
+            <template #default>
+              <NButton
+                v-if="sparePartsReport.certificates_count > 0"
+                text
+                type="primary"
+                style="font-size: 24px; font-weight: 500"
+                @click="openSparePartsCertificates"
+              >
+                {{ sparePartsReport.certificates_count }}
+              </NButton>
+              <span v-else>0</span>
+            </template>
+          </NStatistic>
         </NGi>
       </NGrid>
     </NCard>
