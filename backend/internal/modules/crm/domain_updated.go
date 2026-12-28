@@ -302,6 +302,7 @@ type ReportFilter struct {
 	SubdivisionIDs []int64
 	UserIDs        []int64
 	PaymentMethods []string
+	WorkTypes      []string
 }
 
 type SubdivisionSumReportRow struct {

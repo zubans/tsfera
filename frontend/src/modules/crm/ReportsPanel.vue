@@ -13,17 +13,21 @@ import {
   NGi,
   NAlert,
   NSwitch,
+  NDrawer,
+  NDrawerContent,
+  NTag,
   type DataTableColumns,
   type DataTableCreateSummary
 } from 'naive-ui'
 import { requestJSON, ApiError } from '@/shared/api/http'
-import { downloadFile } from '@/shared/api/download'
+import { downloadFile, openPrintTab } from '@/shared/api/download'
 import { formatDateRangeParam, formatDateTime, formatMoneyRUB } from '@/shared/utils/format'
 import { exportRowsToCsv, isOfficePlaceholderName, taskTypeLabel } from './crmLabels'
 import type {
   Subdivision,
   UserBrief,
   CRMEnums,
+  Certificate,
   AmountActsReportRow,
   ExpiredTaskReportRow,
   SubdivisionSumReportRow,
@@ -86,6 +90,7 @@ const dateRange = ref<[number, number] | null>(null)
 const subdivisionIds = ref<number[]>([])
 const userIds = ref<number[]>([])
 const paymentMethods = ref<string[]>([])
+const workTypes = ref<string[]>([])
 const hideOfficeAccounts = ref(false)
 const loading = ref(false)
 const errorMsg = ref('')
@@ -99,9 +104,27 @@ const contractorRows = ref<ContractorReportRow[]>([])
 const engineerRows = ref<EngineerReportRow[]>([])
 const trafficSourcesReport = ref<TrafficSourceReport | null>(null)
 
+const drilldownOpen = ref(false)
+const drilldownLoading = ref(false)
+const drilldownError = ref('')
+const drilldownTitle = ref('')
+const drilldownCerts = ref<Certificate[]>([])
+
 const paymentMethodOptions = computed(() =>
   (props.enums.payment_options ?? []).map((p) => ({ label: p.label, value: p.key }))
 )
+
+const workTypeOptions = computed(() => {
+  const seen = new Set<string>()
+  const out: { label: string; value: string }[] = []
+  for (const raw of props.enums.work_types ?? []) {
+    const label = raw.trim()
+    if (!label || seen.has(label)) continue
+    seen.add(label)
+    out.push({ label, value: label })
+  }
+  return out
+})
 
 const visibleActsRows = computed(() =>
   hideOfficeAccounts.value
@@ -122,8 +145,158 @@ function buildReportParams(): URLSearchParams {
   if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
   if (userIds.value.length) params.set('user_ids', userIds.value.join(','))
   if (paymentMethods.value.length) params.set('payment_methods', paymentMethods.value.join(','))
+  if (activeReport.value === 'engineers' && workTypes.value.length) {
+    for (const wt of workTypes.value) params.append('work_types', wt)
+  }
   return params
 }
+
+type DrilldownMode = 'all' | 'zero' | 'type_job'
+
+async function openEngineerCertificates(row: EngineerReportRow, mode: DrilldownMode) {
+  const modeLabel =
+    mode === 'zero' ? 'нулевые акты' : mode === 'type_job' ? 'ТО/рем. акты' : 'все акты'
+  drilldownTitle.value = `${row.engineer_name} — ${modeLabel}`
+  drilldownOpen.value = true
+  drilldownLoading.value = true
+  drilldownError.value = ''
+  drilldownCerts.value = []
+  try {
+    const params = new URLSearchParams()
+    params.set('engineer_id', String(row.engineer_id))
+    params.set('limit', '200')
+    const rangeStr = formatDateRangeParam(dateRange.value)
+    if (rangeStr) {
+      params.set('range', rangeStr)
+    } else {
+      const now = new Date()
+      const from = new Date(now)
+      from.setDate(from.getDate() - 30)
+      params.set('range', `${from.toISOString().slice(0, 10)}..${now.toISOString().slice(0, 10)}`)
+    }
+    if (subdivisionIds.value.length) params.set('subdivision_ids', subdivisionIds.value.join(','))
+    for (const wt of workTypes.value) params.append('work_types', wt)
+    if (mode === 'zero') params.set('zero_only', 'true')
+    if (mode === 'type_job') params.set('type_job_only', 'true')
+    const res = await requestJSON<Certificate[]>(`/api/v1/crm/certificates?${params.toString()}`)
+    drilldownCerts.value = Array.isArray(res) ? res : []
+  } catch (err) {
+    drilldownError.value = err instanceof ApiError ? err.message : 'Не удалось загрузить акты'
+  } finally {
+    drilldownLoading.value = false
+  }
+}
+
+const drilldownColumns: DataTableColumns<Certificate> = [
+  { title: 'ID', key: 'id', width: 80 },
+  {
+    title: 'Дата работ',
+    key: 'work_date',
+    width: 145,
+    render: (r) => formatDateTime(r.work_date)
+  },
+  { title: 'Контрагент', key: 'contractor_name', minWidth: 180, ellipsis: { tooltip: true } },
+  { title: 'Адрес', key: 'address_text', minWidth: 200, ellipsis: { tooltip: true } },
+  {
+    title: 'Виды работ',
+    key: 'work_types',
+    minWidth: 180,
+    render: (r) =>
+      (r.work_types ?? []).length
+        ? h(
+            NSpace,
+            { size: 4, wrap: true },
+            { default: () => (r.work_types ?? []).map((wt) => h(NTag, { size: 'tiny', bordered: false }, { default: () => wt.trim() })) }
+          )
+        : '—'
+  },
+  {
+    title: 'Сумма',
+    key: 'total_amount',
+    width: 115,
+    align: 'right',
+    render: (r) => formatMoneyRUB(r.total_amount)
+  },
+  {
+    title: 'Оплачено',
+    key: 'paid_amount',
+    width: 115,
+    align: 'right',
+    render: (r) => formatMoneyRUB(r.paid_amount)
+  },
+  { title: 'Комментарий', key: 'comment', minWidth: 160, ellipsis: { tooltip: true }, render: (r) => r.comment || '—' },
+  {
+    title: '',
+    key: 'actions',
+    width: 85,
+    render: (r) =>
+      h(
+        NButton,
+        { size: 'tiny', secondary: true, onClick: () => openPrintTab(`/api/v1/crm/certificates/${r.id}/print`) },
+        { default: () => 'Печать' }
+      )
+  }
+]
+
+const engineerColumns: DataTableColumns<EngineerReportRow> = [
+  {
+    title: 'Инженер',
+    key: 'engineer_name',
+    minWidth: 210,
+    render: (r) =>
+      h(
+        NButton,
+        { text: true, type: 'primary', onClick: () => void openEngineerCertificates(r, 'all') },
+        { default: () => r.engineer_name }
+      )
+  },
+  {
+    title: 'Актов',
+    key: 'certificates_count',
+    width: 80,
+    align: 'right',
+    render: (r) =>
+      r.certificates_count > 0
+        ? h(
+            NButton,
+            { text: true, type: 'primary', onClick: () => void openEngineerCertificates(r, 'all') },
+            { default: () => String(r.certificates_count) }
+          )
+        : '0'
+  },
+  {
+    title: 'Нулевых',
+    key: 'zero_sum_count',
+    width: 90,
+    align: 'right',
+    render: (r) =>
+      r.zero_sum_count > 0
+        ? h(
+            NButton,
+            { text: true, type: 'primary', onClick: () => void openEngineerCertificates(r, 'zero') },
+            { default: () => String(r.zero_sum_count) }
+          )
+        : '0'
+  },
+  { title: 'Доля 0 ₽', key: 'zero_percent', width: 95, align: 'right', render: (r) => `${r.zero_percent.toFixed(1)}%` },
+  {
+    title: 'ТО/рем. актов',
+    key: 'type_job_cert_count',
+    width: 115,
+    align: 'right',
+    render: (r) =>
+      r.type_job_cert_count > 0
+        ? h(
+            NButton,
+            { text: true, type: 'primary', onClick: () => void openEngineerCertificates(r, 'type_job') },
+            { default: () => String(r.type_job_cert_count) }
+          )
+        : '0'
+  },
+  { title: 'Сумма ТО/рем.', key: 'type_job_fact_sum', width: 135, align: 'right', render: (r) => formatMoneyRUB(r.type_job_fact_sum) },
+  { title: 'План', key: 'planned_sum', width: 130, align: 'right', render: (r) => formatMoneyRUB(r.planned_sum) },
+  { title: 'Факт', key: 'fact_sum', width: 130, align: 'right', render: (r) => formatMoneyRUB(r.fact_sum) }
+]
 
 function buildQueryString(): string {
   const qs = buildReportParams().toString()
@@ -465,6 +638,16 @@ onMounted(() => {
           style="width: 195px"
           :options="paymentMethodOptions"
         />
+        <NSelect
+          v-if="activeReport === 'engineers'"
+          v-model:value="workTypes"
+          multiple
+          clearable
+          filterable
+          placeholder="Виды работ"
+          style="width: 240px"
+          :options="workTypeOptions"
+        />
         <NButton type="primary" :loading="loading" @click="loadActiveReport">
           Сформировать
         </NButton>
@@ -535,16 +718,7 @@ onMounted(() => {
         :summary="engineersSummary"
         :scroll-x="980"
         size="small"
-        :columns="[
-          { title: 'Инженер', key: 'engineer_name', minWidth: 210 },
-          { title: 'Актов', key: 'certificates_count', width: 80, align: 'right' },
-          { title: 'Нулевых', key: 'zero_sum_count', width: 90, align: 'right' },
-          { title: 'Доля 0 ₽', key: 'zero_percent', width: 95, align: 'right', render: (r: EngineerReportRow) => `${r.zero_percent.toFixed(1)}%` },
-          { title: 'ТО/рем. актов', key: 'type_job_cert_count', width: 115, align: 'right' },
-          { title: 'Сумма ТО/рем.', key: 'type_job_fact_sum', width: 135, align: 'right', render: (r: EngineerReportRow) => formatMoneyRUB(r.type_job_fact_sum) },
-          { title: 'План', key: 'planned_sum', width: 130, align: 'right', render: (r: EngineerReportRow) => formatMoneyRUB(r.planned_sum) },
-          { title: 'Факт', key: 'fact_sum', width: 130, align: 'right', render: (r: EngineerReportRow) => formatMoneyRUB(r.fact_sum) }
-        ]"
+        :columns="engineerColumns"
       />
     </NCard>
 
@@ -672,6 +846,26 @@ onMounted(() => {
         ]"
       />
     </NCard>
+
+    <NDrawer v-model:show="drilldownOpen" :width="980" placement="right">
+      <NDrawerContent :title="drilldownTitle" closable>
+        <NAlert v-if="drilldownError" type="error" style="margin-bottom: 10px">
+          {{ drilldownError }}
+        </NAlert>
+        <NAlert v-if="drilldownCerts.length >= 200" type="info" style="margin-bottom: 10px">
+          Показаны первые 200 актов за выбранный период. Уточните период или фильтр по видам работ.
+        </NAlert>
+        <NDataTable
+          :data="drilldownCerts"
+          :loading="drilldownLoading"
+          :row-key="(r: Certificate) => r.id"
+          :columns="drilldownColumns"
+          :scroll-x="1100"
+          :pagination="{ pageSize: 25 }"
+          size="small"
+        />
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
 

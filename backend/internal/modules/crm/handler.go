@@ -889,17 +889,24 @@ func (h *Handler) deleteApplication(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 	ac, _ := platform.AuthFromContext(r.Context())
 	limit, offset := parseLimitOffset(r)
-	from, _ := parseDateParam(r.URL.Query().Get("from"))
-	to, _ := parseDateParam(r.URL.Query().Get("to"))
+	from, to, err := parseOptionalDateRange(r)
+	if err != nil {
+		platform.WriteError(w, h.logger, err)
+		return
+	}
 	items, err := h.svc.ListCertificates(r.Context(), ac, CertificateFilter{
-		Unlinked:      r.URL.Query().Get("unlinked") == "true",
-		From:          from,
-		To:            to,
-		EngineerID:    parseOptionalInt64(r.URL.Query().Get("engineer_id")),
-		ContractorID:  parseOptionalInt64(r.URL.Query().Get("contractor_id")),
-		ApplicationID: parseOptionalInt64(r.URL.Query().Get("application_id")),
-		Limit:         limit,
-		Offset:        offset,
+		Unlinked:       r.URL.Query().Get("unlinked") == "true",
+		From:           from,
+		To:             to,
+		EngineerID:     parseOptionalInt64(r.URL.Query().Get("engineer_id")),
+		ContractorID:   parseOptionalInt64(r.URL.Query().Get("contractor_id")),
+		ApplicationID:  parseOptionalInt64(r.URL.Query().Get("application_id")),
+		SubdivisionIDs: parseInt64List(r, "subdivision_id", "subdivision_ids"),
+		WorkTypes:      parseStringList(r, "work_type", "work_types"),
+		ZeroOnly:       r.URL.Query().Get("zero_only") == "true",
+		TypeJobOnly:    r.URL.Query().Get("type_job_only") == "true",
+		Limit:          limit,
+		Offset:         offset,
 	})
 	if err != nil {
 		platform.WriteError(w, h.logger, err)

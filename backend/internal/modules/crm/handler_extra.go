@@ -103,6 +103,7 @@ func (h *Handler) parseReportFilter(r *http.Request, defaultDays int) (ReportFil
 		SubdivisionIDs: parseInt64List(r, "subdivision_id", "subdivision_ids"),
 		UserIDs:        parseInt64List(r, "user_id", "user_ids"),
 		PaymentMethods: parseStringList(r, "payment_method", "payment_methods"),
+		WorkTypes:      parseStringList(r, "work_type", "work_types"),
 	}, nil
 }
 
